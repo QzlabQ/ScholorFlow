@@ -95,3 +95,28 @@ JSON Lines 中的每条意见都保留原文件名和行号。暂定数据仅用
 | 成果 | minimal-paper-0002 | minimal-paper-0006 | 不同成果。题名相近，均涉及数据管理，但 DOI、年份、首位作者和署名人数不同。 |
 | 学者 | minimal-paper-0002 的第 3 位 | minimal-paper-0006 的第 1 位 | 同一人。两处均署名穆飞，两家署名单位一致，任职记录分别见模拟理工大学 04 和 01。 |
 | 学者 | minimal-paper-0002 的第 1 位 | minimal-paper-0002 的第 2 位 | 不同人。两处均署名王宁，分属模拟理工大学 02 和 03，[已核实的署名记录](../scenarios/matching/minimal.json)分别指向两位学者。 |
+
+## 匹配质量评测
+
+评测程序为 [`match_quality.py`](../../../scripts/data/match_quality.py)。先用调参集输出和已确定的配置生成冻结记录，再用留出集输出计算成果与学者各自的推荐准确率、召回率、每百对人工复核量，并列出错误推荐和遗漏的样本编号。冻结记录和报告放在本地 `.local/` 中，保留不同评测轮次；程序不会覆盖已有文件。完成双人复核的 `final/manifest.json`、`tuning.jsonl`、`holdout.jsonl` 是输入依据。
+
+匹配程序为每一对输出一行 JSON，调参集与留出集分别保存。每行包含 `pair_id`、`kind`、布尔值 `candidate`、布尔值 `needs_review` 和 `algorithm_version`。`candidate` 表示向审核人推荐该对，推荐的候选仍须人工复核；`needs_review` 表示这一对进入人工复核工作量。输出需覆盖相应分组的全部样本，算法版本须与冻结记录一致。以下两行仅说明格式，编号须换成实际标注文件中的编号：
+
+```jsonl
+{"pair_id":"P-example-1","kind":"achievement","candidate":true,"needs_review":true,"algorithm_version":"rules-v1"}
+{"pair_id":"P-example-2","kind":"scholar","candidate":false,"needs_review":false,"algorithm_version":"rules-v1"}
+```
+
+先登记调参时确定的配置及算法版本：
+
+```powershell
+python scripts/data/match_quality.py freeze --annotations .local/annotations/final --predictions .local/quality/tuning-predictions.jsonl --config .local/quality/rules.json --version rules-v1 --output .local/quality/frozen.json
+```
+
+冻结后生成留出集预测，并运行：
+
+```powershell
+python scripts/data/match_quality.py evaluate --annotations .local/annotations/final --predictions .local/quality/holdout-predictions.jsonl --config .local/quality/rules.json --frozen .local/quality/frozen.json --output .local/quality/report.json
+```
+
+报告记录样本数、正确推荐数与全部推荐数、找出的真实匹配数与全部真实匹配数、每百对人工复核量、未达到的目标以及错误样本编号。没有推荐时准确率为 `null`，不将其当作达标。`python -m unittest discover -s scripts/data -p test_match_quality.py -v` 使用独立的手算样例检查计算过程；其结果不代表算法在留出集上的表现。

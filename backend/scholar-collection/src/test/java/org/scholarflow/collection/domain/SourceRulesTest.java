@@ -40,6 +40,29 @@ class SourceRulesTest {
                                 null));
         assertThat(file.enabled()).isFalse();
         assertThat(file.verifiedAt()).isNull();
+
+        var enabledFile =
+                SourceRules.validate(
+                        new SourceDraft(
+                                "D02 DBLP",
+                                "文件导入，快照 DOI 10.4230/dblp.xml.2024-11-04 转换为 CSV 或 JSON Lines",
+                                "仅核实该快照的 CC0 书目元数据",
+                                true,
+                                1000,
+                                VERIFIED));
+        assertThat(enabledFile.enabled()).isTrue();
+        assertThat(enabledFile.verifiedAt()).isEqualTo(VERIFIED);
+
+        var manualDisabled =
+                SourceRules.validate(
+                        new SourceDraft(
+                                "D04 ORCID 公开档案",
+                                "人工核验申请人提供的 ORCID iD",
+                                "仅审核人按申请查看 Everyone 公开资料，停用采集。",
+                                false,
+                                1000,
+                                null));
+        assertThat(manualDisabled.enabled()).isFalse();
     }
 
     @Test
@@ -58,12 +81,32 @@ class SourceRulesTest {
                         "https://api.example.com/works?access%5Ftoken=xyz",
                         "https://api.example.com/works?key=secret",
                         "https://",
+                        "https:/api.example.org/works",
+                        "https:api.example.org/works",
+                        "http:/api.example.org/works",
                         "https://api.example.com/a\nb",
                         "文件导入 https://api.example.com/works?api_key=abc",
+                        "文件导入 https:/api.example.org/works",
                         "文件导入 api_key=abc123",
                         "接口说明 password: secret")) {
             assertInvalid(
                     new SourceDraft("Test", badEndpoint, "CC0", false, 1000, null), badEndpoint);
+        }
+
+        for (String badEnabledEndpoint :
+                List.of(
+                        "人工核验申请人提供的 ORCID iD",
+                        "人工核验申请人提供的机构主页",
+                        "文件导入，人工核验申请人提供的 ORCID iD",
+                        "人工查阅公开主页",
+                        "Manual verification only",
+                        "待定",
+                        "文件导入",
+                        "文件导入，   ",
+                        "https:/api.example.org/works")) {
+            assertInvalid(
+                    new SourceDraft("Test", badEnabledEndpoint, "CC0", true, 1000, VERIFIED),
+                    "enabled: " + badEnabledEndpoint);
         }
 
         assertInvalid(

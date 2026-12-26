@@ -22,7 +22,12 @@ public final class SourceRules {
     public static final int MIN_INTERVAL_MS = 1000;
 
     private static final Pattern URL_SCHEME = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*://.*");
-    private static final Pattern EMBEDDED_URL = Pattern.compile("[a-zA-Z][a-zA-Z0-9+.-]*://\\S+");
+    private static final Pattern LIKELY_URL = Pattern.compile("^(?i)(?:https?|ftp|file|ws|wss):.*");
+    private static final Pattern EMBEDDED_URL =
+            Pattern.compile("(?i)(?:[a-zA-Z][a-zA-Z0-9+.-]*://|(?:https?|ftp|file|ws|wss):/)\\S+");
+    private static final Pattern FILE_IMPORT_ENDPOINT = Pattern.compile("^文件导入[，,:：\\s]+\\S.*$");
+    private static final Pattern MANUAL_VERIFICATION =
+            Pattern.compile("(?i)(?:人工核验|人工查阅|manual\\s+verif)");
     private static final Pattern POSITIVE_INT = Pattern.compile("[1-9][0-9]*");
     private static final Pattern SECRET_PAIR =
             Pattern.compile(
@@ -52,7 +57,7 @@ public final class SourceRules {
     public static SourceDraft validate(SourceDraft draft) {
         if (draft == null) throw invalid("缺少来源配置");
         String sourceName = requireText(draft.sourceName(), MAX_NAME_LENGTH, "来源名称无效");
-        String endpoint = requireEndpoint(draft.endpoint());
+        String endpoint = requireEndpoint(draft.endpoint(), draft.enabled());
         String licenseNote = requireText(draft.licenseNote(), MAX_LICENSE_LENGTH, "许可说明无效");
         if (draft.minIntervalMs() < MIN_INTERVAL_MS) {
             throw invalid("访问间隔不得低于 1000 毫秒");
@@ -100,9 +105,9 @@ public final class SourceRules {
                 .replaceAll(match -> match.group().replaceFirst("([=:])\\s*\\S+$", "$1***"));
     }
 
-    private static String requireEndpoint(String raw) {
+    private static String requireEndpoint(String raw, boolean enabled) {
         String endpoint = requireText(raw, MAX_ENDPOINT_LENGTH, "来源入口无效");
-        if (URL_SCHEME.matcher(endpoint).matches()) {
+        if (URL_SCHEME.matcher(endpoint).matches() || LIKELY_URL.matcher(endpoint).matches()) {
             validateUrl(endpoint);
             return endpoint;
         }
@@ -113,10 +118,21 @@ public final class SourceRules {
         while (matcher.find()) {
             validateUrl(matcher.group());
         }
+        if (enabled) {
+            if (MANUAL_VERIFICATION.matcher(endpoint).find()) {
+                throw invalid("仅供人工核验的来源必须保持停用");
+            }
+            if (!FILE_IMPORT_ENDPOINT.matcher(endpoint).matches()) {
+                throw invalid("启用来源的入口必须是有效的 HTTPS 地址或获准的文件导入说明");
+            }
+        }
         return endpoint;
     }
 
     private static void validateUrl(String value) {
+        if (!URL_SCHEME.matcher(value).matches()) {
+            throw invalid("来源地址格式无效");
+        }
         URI uri;
         try {
             uri = URI.create(value);

@@ -128,6 +128,104 @@ class SourcesIT {
             assertThat(createdD02.at("/source/enabled").booleanValue()).isFalse();
             assertThat(createdD02.get("source").has("verified_at")).isFalse();
 
+            // D02 合规文件导入在填写核验时间后允许启用，支持带时区偏移与小数秒的 RFC 3339 时间
+            var d02Enabled =
+                    sourcePayload(
+                            "D02 DBLP Enabled",
+                            "文件导入，快照 DOI 10.4230/dblp.xml.2024-11-04 转换为 CSV 或 JSON Lines",
+                            "仅核实该快照的 CC0 书目",
+                            true,
+                            1000,
+                            "2026-12-24T18:00:00.250+08:00");
+            var createdD02EnabledResp =
+                    performWrite("POST", "/api/v1/sources", admin, UUID.randomUUID(), d02Enabled);
+            assertThat(createdD02EnabledResp.getStatus()).isEqualTo(201);
+            assertThat(readJson(createdD02EnabledResp).at("/source/enabled").booleanValue())
+                    .isTrue();
+
+            // 人工核验来源：D04 启用新增被拒绝；D08 停用登记后 PUT 尝试启用被拒绝且版本不变
+            assertBadRequest(
+                    admin,
+                    sourcePayload(
+                            "D04 ORCID 公开档案",
+                            "人工核验申请人提供的 ORCID iD",
+                            "仅审核人按申请查看 Everyone 公开资料，核实本人关系。停用采集。",
+                            true,
+                            1000,
+                            "2026-12-24T10:00:00Z"));
+            var d08Draft =
+                    sourcePayload(
+                            "D08 高校与科研机构公开主页",
+                            "人工核验申请人提供的机构主页",
+                            "停用，缺少具体网址和站点条款。",
+                            false,
+                            1000,
+                            null);
+            var createdD08Resp =
+                    performWrite("POST", "/api/v1/sources", admin, UUID.randomUUID(), d08Draft);
+            assertThat(createdD08Resp.getStatus()).isEqualTo(201);
+            String d08Id = readJson(createdD08Resp).at("/source/source_id").asString();
+            var d08EnableAttempt =
+                    editPayload(
+                            "1",
+                            "D08 高校与科研机构公开主页",
+                            "人工核验申请人提供的机构主页",
+                            "尝试启用人工核验来源",
+                            true,
+                            1000,
+                            "2026-12-24T10:00:00Z");
+            var d08EnableResp =
+                    performWrite(
+                            "PUT",
+                            "/api/v1/sources/" + d08Id,
+                            admin,
+                            UUID.randomUUID(),
+                            d08EnableAttempt);
+            assertThat(d08EnableResp.getStatus()).isEqualTo(400);
+            assertThat(readJson(d08EnableResp).get("code").asString()).isEqualTo("INVALID_INPUT");
+            var d08After = readJson(performGet("/api/v1/sources/" + d08Id, admin));
+            assertThat(d08After.at("/source/config_version").asString()).isEqualTo("1");
+            assertThat(d08After.at("/source/enabled").booleanValue()).isFalse();
+            assertThat(
+                            jdbc.sql("SELECT count(*) FROM source_config WHERE source_id=?")
+                                    .param(UUID.fromString(d08Id))
+                                    .query(Long.class)
+                                    .single())
+                    .isEqualTo(1L);
+
+            // 格式错误的入口与占位文本在启用时被拒绝
+            assertBadRequest(
+                    admin,
+                    sourcePayload(
+                            "BadSlash",
+                            "https:/api.example.org/works",
+                            "CC0",
+                            true,
+                            1000,
+                            "2026-12-24T10:00:00Z"));
+            assertBadRequest(
+                    admin,
+                    sourcePayload("BadPending", "待定", "CC0", true, 1000, "2026-12-24T10:00:00Z"));
+
+            // 核验时间必须符合 OpenAPI date-time 格式（要求秒数、T 分隔、时区与有效日历日期）
+            for (String badTime :
+                    List.of(
+                            "2026-12-24T10:00Z",
+                            "2026-12-24T10:00:00+0800",
+                            "2026-12-24 10:00:00Z",
+                            "2026-12-24T10:00:00",
+                            "2026-02-30T10:00:00Z")) {
+                assertBadRequest(
+                        admin,
+                        sourcePayload(
+                                "BadTime-" + badTime,
+                                "https://api.example.org/works",
+                                "CC0",
+                                true,
+                                1000,
+                                badTime));
+            }
+
             // 重复名称返回 409
             assertThat(
                             performWrite("POST", "/api/v1/sources", admin, UUID.randomUUID(), d01)
@@ -174,12 +272,12 @@ class SourcesIT {
 
             // 采集员可以查询列表、筛选和详情，但不能替换
             var listAll = readJson(performGet("/api/v1/sources?page=1&page_size=1", collector));
-            assertThat(listAll.get("total").longValue()).isEqualTo(2);
+            assertThat(listAll.get("total").longValue()).isEqualTo(4);
             assertThat(listAll.get("has_next").booleanValue()).isTrue();
             assertThat(listAll.at("/items/0/source_name").asString()).isEqualTo("D01 OpenAlex");
 
             var listEnabled = readJson(performGet("/api/v1/sources?enabled=true", collector));
-            assertThat(listEnabled.get("total").longValue()).isEqualTo(1);
+            assertThat(listEnabled.get("total").longValue()).isEqualTo(2);
             assertThat(listEnabled.at("/items/0/source_id").asString()).isEqualTo(sourceId);
 
             var beyondEnd = readJson(performGet("/api/v1/sources?page=5&page_size=20", collector));

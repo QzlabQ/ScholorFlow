@@ -9,11 +9,14 @@ import static org.scholarflow.common.api.ApplicationError.Code.UNAUTHENTICATED;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.scholarflow.auth.api.Account;
 import org.scholarflow.auth.api.AuthenticatedSession;
 import org.scholarflow.collection.api.SourceConfig;
@@ -35,6 +38,13 @@ import tools.jackson.databind.JsonNode;
 
 @RestController
 final class SourcesController {
+    private static final Pattern RFC3339_DATE_TIME =
+            Pattern.compile(
+                    "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,9})?(?:Z|[+-]\\d{2}:\\d{2})$");
+    private static final DateTimeFormatter STRICT_DATE_TIME =
+            DateTimeFormatter.ofPattern(
+                            "uuuu-MM-dd'T'HH:mm:ss[.[SSSSSSSSS][SSSSSSSS][SSSSSSS][SSSSSS][SSSSS][SSSS][SSS][SS][S]]XXX")
+                    .withResolverStyle(ResolverStyle.STRICT);
     private static final Set<String> LIST_PARAMS = Set.of("enabled", "page", "page_size");
     private static final Set<String> NEW_SOURCE_KEYS =
             Set.of(
@@ -250,8 +260,12 @@ final class SourcesController {
         if (!node.isString()) {
             throw invalid("许可核验时间格式无效");
         }
+        String raw = node.asString();
+        if (!RFC3339_DATE_TIME.matcher(raw).matches()) {
+            throw invalid("许可核验时间格式无效");
+        }
         try {
-            return OffsetDateTime.parse(node.asString()).toInstant();
+            return OffsetDateTime.parse(raw, STRICT_DATE_TIME).toInstant();
         } catch (DateTimeParseException error) {
             throw invalid("许可核验时间格式无效");
         }

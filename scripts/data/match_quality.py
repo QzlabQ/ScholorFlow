@@ -9,10 +9,21 @@ import sys
 
 KINDS = ("achievement", "scholar")
 TARGETS = {"achievement": (0.95, 0.90), "scholar": (0.95, 0.85)}
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def digest(path):
     return sha256(path.read_bytes()).hexdigest()
+
+
+def checked_config(path, version):
+    config = json.loads(path.read_text(encoding="utf-8-sig"))
+    if "algorithm_version" in config and config["algorithm_version"] != version:
+        raise ValueError("配置中的算法版本不一致")
+    for name, expected in config.get("source_sha256", {}).items():
+        source = (ROOT / name).resolve()
+        if not source.is_relative_to(ROOT) or digest(source) != expected:
+            raise ValueError(f"{name} 与冻结配置中的源码摘要不符")
 
 
 def rows(path):
@@ -34,11 +45,27 @@ def checked_labels(directory):
     manifest_path = directory / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     reviewers = manifest.get("reviewers")
-    if (manifest.get("simulated") is not True or not isinstance(reviewers, list)
-            or len(reviewers) != 2 or not all(isinstance(name, str) and name.strip()
-                                             for name in reviewers)
-            or reviewers[0].casefold() == reviewers[1].casefold()):
+    named_reviewers = (isinstance(reviewers, list) and len(reviewers) == 2
+                       and all(isinstance(name, str) and name.strip() for name in reviewers)
+                       and reviewers[0].casefold() != reviewers[1].casefold())
+    total_pairs = sum(sum(sum(decisions.values()) for decisions in kinds.values())
+                      for kinds in manifest.get("counts", {}).values())
+    groups = manifest.get("review_source_groups")
+    archived_reviews = (total_pairs > 0 and manifest.get("review_count") == 2 * total_pairs
+                        and isinstance(groups, dict) and sum(groups.values()) == total_pairs
+                        and isinstance(manifest.get("resolved"), int)
+                        and 0 <= manifest["resolved"] <= total_pairs)
+    if manifest.get("simulated") is not True or not (named_reviewers or archived_reviews):
         raise ValueError("需要已完成双人复核的模拟标注清单")
+    source_root = directory.parent.resolve()
+    for name, expected in manifest.get("input_sha256", {}).items():
+        source = (source_root / name).resolve()
+        if not source.is_relative_to(source_root) or digest(source) != expected:
+            raise ValueError(f"{name} 与标注来源摘要不符")
+    if "pairs_sha256" in manifest:
+        pairs = source_root.parent / "pairs.jsonl"
+        if digest(pairs) != manifest["pairs_sha256"]:
+            raise ValueError("原始配对样本与标注清单摘要不符")
     result = {}
     used_records = {}
     for split in ("tuning", "holdout"):
@@ -134,6 +161,7 @@ def freeze(directory, tuning, config, version, output):
     checked_predictions(tuning, labels["tuning"], version)
     if not version.strip() or not config.is_file():
         raise ValueError("算法版本和已定稿配置文件必填")
+    checked_config(config, version)
     frozen = {
         "annotation_version": manifest["version"],
         "annotation_manifest_sha256": digest(directory / "manifest.json"),
@@ -155,6 +183,7 @@ def evaluate(directory, holdout, config, frozen_path, output):
             or frozen.get("config_sha256") != digest(config)):
         raise ValueError("标注集或算法配置与冻结记录不一致")
     version = frozen["algorithm_version"]
+    checked_config(config, version)
     predictions = checked_predictions(holdout, labels["holdout"], version)
     report = {
         "algorithm_version": version, "annotation_version": manifest["version"],

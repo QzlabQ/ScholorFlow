@@ -29,7 +29,7 @@
 
 [PROC-01 / #50](https://github.com/QzlabQ/ScholorFlow/issues/50) 已在 `backend/scholar-processing` 的 `org.scholarflow.processing.api` 包提供批次、规范记录、匹配候选与处理结果，以及四类成果示例。公开类型测试位于 `backend/scholar-processing/src/test/java/org/scholarflow/processing/api/`；具体清洗和匹配业务仍按 MOD-01、MOD-02 继续实现。
 [PROC-02 / #51](https://github.com/QzlabQ/ScholorFlow/issues/51) 已在 `backend/scholar-processing` 的 `org.scholarflow.processing.cleaning` 包提供逐行清洗服务，支持题名、日期、标识号、署名和机构的规范化，区分接收、拒绝、重复和暂存结果，并覆盖 T-02、T-03、T-13。
-[PROC-08 / #57](https://github.com/QzlabQ/ScholorFlow/issues/57) 的评测入口位于 `scripts/data/match_quality.py`，手算验证位于 `scripts/data/test_match_quality.py`。工具核对双人复核记录的摘要、调参集与留出集的对象隔离，以及算法配置和版本的冻结记录；实际质量报告待 #52 的匹配程序和 #31 的最终标注文件完成后生成。
+[PROC-08 / #57](https://github.com/QzlabQ/ScholorFlow/issues/57) 使用 `scholar-processing` 的 `AnnotationPredictionTest` 运行 `CleaningService` 和 `MatchingService`，以 `scripts/data/match_quality.py` 核对归档标注、冻结配置并计算调参集与留出集指标。手算与归档数据检查位于 `scripts/data/test_match_quality.py`；评测结果保存在本地 `.local/quality/`。
 [DEV-13 / #25](https://github.com/QzlabQ/ScholorFlow/issues/25) 为各模块提供前端接口类型。`frontend/scripts/api-types.ts` 从 [OpenAPI](../构件设计/接口设计/openapi.yaml) 生成 `frontend/src/api/generated/schema.ts`。`frontend/scripts/api-types.test.ts` 检查生成文件过期、可选项、文件传输和组合条件。[工作流测试](../../scripts/test_workflows.py)核对 `.github/workflows/ci.yml` 的前端检查入口。
 
 [DEV-05 / #17](https://github.com/QzlabQ/Platform-for-Sharing-Academic-Achievements/issues/17) 提供[本地迁移命令](../../scripts/migrate.py)。迁移文件位于 `backend/db/migration/`，可通过[命令测试](../../scripts/test_migrate.py)和[数据库迁移验证](../测试与验证指南.md#数据库迁移验证)复查账号权限、升级和重复启动。

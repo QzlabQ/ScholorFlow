@@ -20,6 +20,14 @@ def write_lines(path, values):
 
 
 class MatchQualityTests(unittest.TestCase):
+    def test_archived_human_reviews_are_ready_for_evaluation(self):
+        archive = (Path(__file__).resolve().parents[2]
+                   / "tests/fixtures/annotations/reviewed/final")
+        manifest, splits = checked_labels(archive)
+        self.assertEqual(manifest["review_count"], 800)
+        self.assertEqual(len(splits["tuning"]), 280)
+        self.assertEqual(len(splits["holdout"]), 120)
+
     def setUp(self):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -89,8 +97,10 @@ class MatchQualityTests(unittest.TestCase):
         self.assertEqual(len(result["missed_match_ids"]), 1)
         for row in predictions.values():
             row["candidate"] = False
-            row["needs_review"] = False
-        self.assertIsNone(measure(labels, predictions)["achievement"]["precision"])
+            row["needs_review"] = True
+        conflict_only = measure(labels, predictions)["achievement"]
+        self.assertIsNone(conflict_only["precision"])
+        self.assertEqual(conflict_only["review_count"], 2)
 
     def test_rejects_changed_labels_config_and_cross_split_records(self):
         freeze(self.annotations, self.predictions["tuning"], self.config,

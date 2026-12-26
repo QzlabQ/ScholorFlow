@@ -2,11 +2,13 @@ import { fileURLToPath } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vitest/config'
+import { apiResponses } from './scripts/api-responses.js'
+import { devServer } from './scripts/dev-server.js'
 
-export default defineConfig({
-  plugins: [react(), tailwindcss()],
+export default defineConfig((env) => ({
+  plugins: [react(), tailwindcss(), apiResponses()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
-  server: { host: '127.0.0.1', port: 5173, strictPort: true },
+  server: devServer(env),
   preview: { host: '127.0.0.1', port: 5174 },
   test: {
     environment: 'jsdom',
@@ -18,4 +20,4 @@ export default defineConfig({
       thresholds: { lines: 75, branches: 65 },
     },
   },
-})
+}))

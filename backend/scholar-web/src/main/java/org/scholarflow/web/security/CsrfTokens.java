@@ -1,8 +1,10 @@
 package org.scholarflow.web.security;
 
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Base64;
+import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -19,13 +21,22 @@ public final class CsrfTokens {
     }
 
     public String issue(String binding) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(sign(binding));
+    }
+
+    /** 仅在访客防伪校验通过后生成回执主体，避免将 Cookie 或防伪值传给业务层。 */
+    public UUID guestContextId(String guestToken) {
+        if (!validGuestToken(guestToken)) throw new IllegalArgumentException("guest");
+        var bytes = ByteBuffer.wrap(sign("receipt-guest:" + guestToken));
+        return new UUID(bytes.getLong(), bytes.getLong());
+    }
+
+    private byte[] sign(String binding) {
         if (binding == null || binding.isBlank()) throw new IllegalArgumentException("binding");
         try {
             Mac mac = Mac.getInstance(HMAC);
             mac.init(new SecretKeySpec(key, HMAC));
-            return Base64.getUrlEncoder()
-                    .withoutPadding()
-                    .encodeToString(mac.doFinal(binding.getBytes(StandardCharsets.UTF_8)));
+            return mac.doFinal(binding.getBytes(StandardCharsets.UTF_8));
         } catch (Exception impossible) {
             throw new IllegalStateException("无法生成防伪值", impossible);
         }

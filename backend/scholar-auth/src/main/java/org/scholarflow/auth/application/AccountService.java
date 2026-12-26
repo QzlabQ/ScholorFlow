@@ -4,6 +4,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.scholarflow.auth.api.Account;
 import org.scholarflow.auth.api.Accounts;
+import org.scholarflow.auth.api.ResearcherProfile;
 import org.scholarflow.auth.domain.LoginName;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -37,7 +38,7 @@ public final class AccountService implements Accounts {
     }
 
     @Override
-    public Account createResearcher(String loginName, String password) {
+    public Account createResearcher(String loginName, String password, ResearcherProfile profile) {
         String name = LoginName.forCreation(loginName);
         int length = password == null ? 0 : password.codePointCount(0, password.length());
         if (length < 12 || length > 128) {
@@ -46,7 +47,8 @@ public final class AccountService implements Accounts {
         String hash = passwords.encode(password);
         UUID id = UUID.randomUUID();
         String reference = UUID.randomUUID().toString();
-        return transaction.execute(status -> store.insertResearcher(id, name, reference, hash));
+        return transaction.execute(
+                status -> store.insertResearcher(id, name, reference, hash, profile));
     }
 
     @Override

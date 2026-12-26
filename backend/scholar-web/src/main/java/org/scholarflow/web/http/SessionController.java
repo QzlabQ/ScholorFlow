@@ -13,11 +13,15 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 import org.hibernate.validator.constraints.CodePointLength;
 import org.scholarflow.auth.api.Account;
 import org.scholarflow.auth.api.AuthenticatedSession;
 import org.scholarflow.auth.api.SessionGrant;
 import org.scholarflow.auth.api.Sessions;
+import org.scholarflow.common.api.RequestContext;
+import org.scholarflow.web.application.RequestFingerprint;
+import org.scholarflow.web.application.WriteReceipts;
 import org.scholarflow.web.security.CsrfTokens;
 import org.scholarflow.web.security.LoginAttempts;
 import org.springframework.http.ResponseCookie;
@@ -26,6 +30,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -34,8 +39,17 @@ public class SessionController {
     private final CsrfTokens csrfTokens;
     private final Clock clock;
     private final LoginAttempts attempts;
+    private final WriteReceipts receipts;
+    private final RequestFingerprint fingerprints;
 
-    public SessionController(Sessions sessions, CsrfTokens csrfTokens, Clock clock) {
+    public SessionController(
+            Sessions sessions,
+            CsrfTokens csrfTokens,
+            Clock clock,
+            WriteReceipts receipts,
+            RequestFingerprint fingerprints) {
+        this.receipts = receipts;
+        this.fingerprints = fingerprints;
         this.sessions = sessions;
         this.csrfTokens = csrfTokens;
         this.clock = clock;
@@ -57,6 +71,35 @@ public class SessionController {
         return Map.of("csrf_token", csrfTokens.issue(CsrfTokens.guestBinding(guest)));
     }
 
+    @PostMapping("/api/v1/registrations")
+    ResponseEntity<Map<String, Object>> register(
+            @RequestBody @jakarta.validation.Valid Registration input,
+            @RequestHeader("Idempotency-Key") UUID key,
+            HttpServletRequest request,
+            HttpServletResponse response) {
+        var context = (RequestContext) request.getAttribute(RequestContext.class.getName());
+        var session =
+                (AuthenticatedSession) request.getAttribute(AuthenticatedSession.class.getName());
+        WriteReceipts.Principal actor =
+                session == null
+                        ? new WriteReceipts.Guest(
+                                csrfTokens.guestContextId(cookie(request, CsrfTokens.GUEST_COOKIE)))
+                        : new WriteReceipts.Account(session.account().id());
+        SessionGrant grant =
+                receipts.register(
+                        context.requestId(),
+                        key,
+                        actor,
+                        input.fingerprint(fingerprints),
+                        () ->
+                                sessions.register(
+                                        input.loginName,
+                                        input.password,
+                                        input.profile(),
+                                        input.rememberMe));
+        return created(response, grant);
+    }
+
     @PostMapping("/api/v1/sessions")
     ResponseEntity<Map<String, Object>> login(
             @RequestBody @jakarta.validation.Valid Credentials input,
@@ -74,6 +117,11 @@ public class SessionController {
         } catch (LoginAttempts.Limited limited) {
             throw ApiFailure.rateLimited(limited.seconds());
         }
+        return created(response, grant);
+    }
+
+    private ResponseEntity<Map<String, Object>> created(
+            HttpServletResponse response, SessionGrant grant) {
         setSession(response, grant);
         clearGuest(response);
         return ResponseEntity.status(201)

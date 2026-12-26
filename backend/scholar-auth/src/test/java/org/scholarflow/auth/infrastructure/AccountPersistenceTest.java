@@ -20,6 +20,7 @@ import org.scholarflow.auth.api.AccountProfiles;
 import org.scholarflow.auth.api.Accounts;
 import org.scholarflow.auth.api.AuthenticatedSession;
 import org.scholarflow.auth.api.LoginNameTakenException;
+import org.scholarflow.auth.api.ResearcherProfile;
 import org.scholarflow.auth.api.Sessions;
 import org.scholarflow.auth.api.UnauthenticatedException;
 import org.scholarflow.auth.application.AccountService;
@@ -162,6 +163,28 @@ class AccountPersistenceTest {
     }
 
     @Test
+    void failedFirstSessionRollsBackNewCredentialsAndAccount() {
+        // T-31：在独立测试库中仅禁止新的会话写入，验证认证服务自身的事务。
+        String name = name();
+        jdbc.sql(
+                        "ALTER TABLE scholar.access_session ADD CONSTRAINT test_no_session CHECK (false) NOT VALID")
+                .update();
+        try {
+            assertThatThrownBy(
+                            () ->
+                                    sessions.register(
+                                            name,
+                                            "example-password",
+                                            new ResearcherProfile(null, null, null),
+                                            false))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+            assertThat(accounts.findByLoginName(name)).isEmpty();
+        } finally {
+            jdbc.sql("ALTER TABLE scholar.access_session DROP CONSTRAINT test_no_session").update();
+        }
+    }
+
+    @Test
     void joinsOuterRegistrationTransaction() {
         String name = name();
         UUID id =
@@ -263,6 +286,14 @@ class AccountPersistenceTest {
 
         assertRevokedAfterIssue(account.id());
         assertThat(sessions.resolve(grant.token())).isEmpty();
+
+        jdbc.sql("UPDATE scholar.user_account SET enabled=true WHERE id=?")
+                .param(account.id())
+                .update();
+
+        assertThat(sessions.resolve(grant.token())).isEmpty();
+        var newGrant = sessions.login(name, "example-password", false);
+        assertThat(sessions.resolve(newGrant.token())).isPresent();
     }
 
     @Test

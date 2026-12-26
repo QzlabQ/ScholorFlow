@@ -1,12 +1,16 @@
 package org.scholarflow.search.infrastructure;
 
 import java.net.URI;
+import java.text.Normalizer;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.scholarflow.search.api.IndexKind;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /** 每份文档在一个 SQL 快照中生成。只投影映射允许的字段，不序列化整行或原件。 */
 final class PublicDocuments {
@@ -29,9 +33,38 @@ final class PublicDocuments {
                 .query(
                         (row, n) -> {
                             checkSource(row.getString("source_url"));
-                            return row.getString("document");
+                            return publicText(row.getString("document"));
                         })
                 .optional();
+    }
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Pattern EMAIL =
+            Pattern.compile("[\\p{L}\\p{N}._%+-]+@[\\p{L}\\p{N}.-]+[.]\\p{L}{2,}");
+    private static final Pattern CONTACT = Pattern.compile("@|[0-9](?:[\\s.()/_-]*[0-9]){6}");
+
+    // 只处理展示文字，DOI、ORCID 等结构化标识和对象编号保持原值。
+    private static String display(String text, String fallback) {
+        String normalized = Normalizer.normalize(text, Normalizer.Form.NFKC);
+        if (!CONTACT.matcher(normalized).find()) return text;
+        String cleaned = EMAIL.matcher(normalized).replaceAll("").strip();
+        return cleaned.isEmpty() || CONTACT.matcher(cleaned).find() ? fallback : cleaned;
+    }
+
+    private static String publicText(String raw) {
+        ObjectNode doc = (ObjectNode) JSON.readTree(raw);
+        for (String key : List.of("name", "source_name", "title", "title_normalized")) {
+            if (doc.has(key)) doc.put(key, display(doc.path(key).asString(), "已隐藏"));
+        }
+        for (String key : List.of("authors", "institutions", "aliases", "domains")) {
+            if (!doc.has(key)) continue;
+            var entries = doc.path(key);
+            var safe = doc.putArray(key);
+            for (var entry : entries) {
+                safe.add(display(entry.asString(), key.equals("authors") ? "署名已隐藏" : "已隐藏"));
+            }
+        }
+        return doc.toString();
     }
 
     // 来源链接只允许公开路径和明确的记录编号。拒绝片段、联系方式和再次编码的内容。
@@ -39,7 +72,6 @@ final class PublicDocuments {
     private static final Pattern PUBLIC_QUERY =
             Pattern.compile(
                     "id=(?:[A-Za-z]?[0-9]{1,10}|[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})");
-    private static final Pattern PHONE_IN_PATH = Pattern.compile("[0-9](?:[ .()/_-]*[0-9]){6}");
     // 仅按已核准的端点识别书目编号，普通路径不能借 DOI 片段跳过联系方式检查。
     private static final String DOI = "10[.][0-9]{4,9}/[-._;():+~,A-Za-z0-9]+";
     private static final Pattern BIBLIOGRAPHIC_URL =
@@ -49,7 +81,9 @@ final class PublicDocuments {
                             + DOI
                             + ")"
                             + "(?:[?]select=id,doi,title,publication_year,publication_date)?"
-                            + "|(?:api[.]crossref[.]org/works/|doi[.]org/)"
+                            + "|api[.]crossref[.]org/works/"
+                            + DOI
+                            + ")|(?i:https?://(?:dx[.])?doi[.]org/"
                             + DOI
                             + ")");
 
@@ -63,7 +97,7 @@ final class PublicDocuments {
                     && uri.getUserInfo() == null
                     && uri.getRawFragment() == null
                     && PUBLIC_PATH.matcher(uri.getPath()).matches()
-                    && !PHONE_IN_PATH.matcher(uri.getPath()).find()
+                    && !CONTACT.matcher(uri.getPath()).find()
                     && (uri.getRawQuery() == null
                             || PUBLIC_QUERY.matcher(uri.getQuery()).matches())) return;
         } catch (IllegalArgumentException ignored) {
@@ -102,12 +136,7 @@ final class PublicDocuments {
                 'source_name',d.source_name,'source_url',r.source_url,'collected_at',r.collected_at,
                 'quality_flags',ARRAY(SELECT flag FROM unnest(a.quality_flags) flag WHERE flag ~ '^[A-Z][A-Z0-9_]{0,63}$'),
                 'identifiers',ARRAY(SELECT code FROM codes WHERE btrim(code)<>'' ORDER BY code),
-                'authors',ARRAY(SELECT CASE WHEN normalize(display_name,NFKC) ~ '@|[0-9]([-_()[:space:]./]*[0-9]){6}'
-                    OR display_name='' THEN '署名已隐藏' ELSE display_name END FROM (
-                    SELECT btrim(regexp_replace(raw_name,
-                        '(?i)[[:alnum:]._%+-]+@[[:alnum:].-]+\\.[[:alpha:]]{2,}', '', 'g'))
-                        AS display_name,position_no,id FROM authors
-                ) safe_authors ORDER BY position_no NULLS LAST,id),
+                'authors',ARRAY(SELECT raw_name FROM authors ORDER BY position_no NULLS LAST,id),
                 'author_ids',ARRAY(SELECT DISTINCT scholar_id FROM authors WHERE scholar_id IS NOT NULL ORDER BY scholar_id),
                 'institution_ids',ARRAY(SELECT i.id FROM orgs o JOIN institution i ON i.id=o.institution_id
                     WHERE i.is_public ORDER BY i.id),

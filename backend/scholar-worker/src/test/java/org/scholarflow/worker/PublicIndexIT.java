@@ -219,6 +219,9 @@ class PublicIndexIT {
                         "https://example.invalid/item/13800138000",
                         "https://example.invalid/10.1234/1234-5678",
                         "https://doi.org/10.1234/paper/13800138000",
+                        "http://dx.doi.org/10.1234/paper/13800138000",
+                        "https://dx.doi.org.example.invalid/10.1038/s41586-024-01234-5",
+                        "https://dx.doi.org/10.1038/s41586-024-01234-5?token=private",
                         "https://example.invalid/item?select=id,doi,title,publication_year,publication_date",
                         "https://example.invalid/item#signature=private")) {
             UUID id = insert("INSERT INTO scholar(name,is_public) VALUES ('王宁',true) RETURNING id");
@@ -256,11 +259,65 @@ class PublicIndexIT {
     }
 
     @Test
+    void filtersContactDetailsAcrossAllPublicDocuments() throws Exception {
+        UUID work = paper(2025);
+        UUID person = scholar(null);
+        jdbc.sql("UPDATE scholar SET name='Li li@example.invalid' WHERE id=?")
+                .param(person)
+                .update();
+        UUID org =
+                insert(
+                        "INSERT INTO institution(name,is_public) VALUES ('School １２３４-５６７８',true) RETURNING id");
+        jdbc.sql(
+                        "INSERT INTO profile_source(institution_id,record_id,display_allowed) VALUES (?,?,true)")
+                .params(org, source())
+                .update();
+        jdbc.sql("INSERT INTO achievement_institution VALUES (?,?)").params(work, org).update();
+        jdbc.sql(
+                        "INSERT INTO institution_alias VALUES (?,'旧校名 13800138000','https://example.invalid',?)")
+                .params(org, reviewer)
+                .update();
+        try (Connection web = database.openConnection(RoleDatabase.Role.WEB);
+                var change =
+                        web.prepareStatement(
+                                "UPDATE data_source SET source_name=?,config_version=gen_random_uuid()::text WHERE id=?")) {
+            change.setObject(2, origin);
+            change.setString(1, "catalog 13800138000");
+            change.executeUpdate();
+            try {
+                for (var entry :
+                        Map.of(ACHIEVEMENT, work, SCHOLAR, person, INSTITUTION, org).entrySet()) {
+                    assertThat(writer.index(entry.getKey(), entry.getValue())).isTrue();
+                    var doc = hits(entry.getKey(), entry.getValue()).at("/0/_source");
+                    assertThat(doc.path("source_name").asString()).isEqualTo("已隐藏");
+                    assertThat(doc.toString())
+                            .doesNotContain(
+                                    "13800138000", "li@example.invalid", "１２３４", "1234-5678");
+                    if (entry.getKey() == SCHOLAR)
+                        assertThat(doc.path("name").asString()).isEqualTo("Li");
+                }
+            } finally {
+                change.setString(1, "catalog");
+                change.executeUpdate();
+            }
+        }
+        assertThat(
+                        jdbc.sql("SELECT name FROM scholar WHERE id=?")
+                                .param(person)
+                                .query(String.class)
+                                .single())
+                .isEqualTo("Li li@example.invalid");
+    }
+
+    @Test
     void keepsPublicWorkIdentifiersThatResemblePhoneNumbers() throws Exception {
         for (String url :
                 List.of(
                         "https://openalex.org/W3133702157",
                         "https://api.crossref.org/works/10.1038/s41586-024-01234-5",
+                        "http://dx.doi.org/10.1038/s41586-024-01234-5",
+                        "https://dx.doi.org/10.1038/s41586-024-01234-5",
+                        "http://doi.org/10.1038/s41586-024-01234-5",
                         "https://doi.org/10.1038/s41586-024-01234-5")) {
             assertThat(indexed(ACHIEVEMENT, paper(2024, url)).path("source_url").asString())
                     .isEqualTo(url);

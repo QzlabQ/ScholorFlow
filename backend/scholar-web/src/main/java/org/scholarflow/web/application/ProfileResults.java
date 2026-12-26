@@ -13,25 +13,36 @@ import tools.jackson.databind.ObjectMapper;
 /** 后续编辑不能改变旧请求的返回结果。按账号和请求键保护首次结果，避免在回执中写入明文联系方式。 */
 @Component
 final class ProfileResults {
-    private final String secret;
+    private static final String VERSION = "profile:v1:";
+    private final TextEncryptor encryptor;
     private final ObjectMapper mapper;
 
+    private record Snapshot(UUID requestKey, Profile profile) {}
+
     ProfileResults(@Value("${scholarflow.request-hmac-key}") String secret, ObjectMapper mapper) {
-        this.secret = secret;
+        if (secret.isBlank()) throw new IllegalStateException("SF_REQUEST_HMAC_KEY");
+        // 每个版本只在应用启动时派生一次专用密钥，账号和请求键由加密快照一并保护。
+        String salt =
+                HexFormat.of()
+                        .formatHex(
+                                ("scholarflow:updateProfile:" + VERSION)
+                                        .getBytes(StandardCharsets.UTF_8));
+        this.encryptor = Encryptors.delux(secret, salt);
         this.mapper = mapper;
     }
 
     String save(Profile profile, UUID key) {
-        return encryptor(profile.account().id(), key).encrypt(mapper.writeValueAsString(profile));
+        return VERSION + encryptor.encrypt(mapper.writeValueAsString(new Snapshot(key, profile)));
     }
 
     Profile read(UUID accountId, UUID key, String reference) {
-        return mapper.readValue(encryptor(accountId, key).decrypt(reference), Profile.class);
-    }
-
-    private TextEncryptor encryptor(UUID accountId, UUID key) {
-        String scope = "updateProfile:v1:" + accountId + ":" + key;
-        return Encryptors.delux(
-                secret, HexFormat.of().formatHex(scope.getBytes(StandardCharsets.UTF_8)));
+        if (!reference.startsWith(VERSION)) throw new IllegalStateException("资料回执版本不支持");
+        var snapshot =
+                mapper.readValue(
+                        encryptor.decrypt(reference.substring(VERSION.length())), Snapshot.class);
+        if (!accountId.equals(snapshot.profile().account().id())
+                || !key.equals(snapshot.requestKey()))
+            throw new IllegalStateException("资料回执与请求不一致");
+        return snapshot.profile();
     }
 }

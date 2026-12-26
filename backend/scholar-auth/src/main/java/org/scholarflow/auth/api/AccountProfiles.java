@@ -25,5 +25,11 @@ public interface AccountProfiles {
     /** 省略时保留原值，显式传入 null 时清空。 */
     Profile updateProfile(AuthenticatedSession session, Map<Field, String> changes);
 
-    long changePassword(AuthenticatedSession session, String currentPassword, String newPassword);
+    /** 网站只传递核验结果，不接触密码哈希。 */
+    interface PreparedPassword {}
+
+    PreparedPassword preparePassword(
+            AuthenticatedSession session, String currentPassword, String newPassword);
+
+    long changePassword(AuthenticatedSession session, PreparedPassword prepared);
 }

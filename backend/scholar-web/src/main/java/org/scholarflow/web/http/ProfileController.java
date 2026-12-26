@@ -19,6 +19,7 @@ import org.scholarflow.auth.api.AccountProfiles.Profile;
 import org.scholarflow.common.api.ApplicationError.Code;
 import org.scholarflow.common.api.RequestContext;
 import org.scholarflow.web.application.ProfileWrites;
+import org.scholarflow.web.security.LoginAttempts;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -54,7 +55,14 @@ public class ProfileController {
             HttpServletRequest request,
             HttpServletResponse response) {
         var call = call(request, key, input.expectedVersion());
-        long version = writes.changePassword(call, input.currentPassword(), input.newPassword());
+        if (input.newPassword().equals(input.currentPassword()))
+            throw new ApiFailure(Code.INVALID_INPUT, "新密码不能与原密码相同");
+        long version;
+        try {
+            version = writes.changePassword(call, input.currentPassword(), input.newPassword());
+        } catch (LoginAttempts.Limited limited) {
+            throw ApiFailure.rateLimited(limited.seconds());
+        }
         SessionController.clearSession(response);
         return Map.of("account_id", call.session().account().id(), "version", version);
     }

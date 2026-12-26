@@ -63,24 +63,29 @@ public final class JdbcProfileStore implements ProfileStore {
     }
 
     @Override
-    public String passwordHash(UUID accountId) {
-        return jdbc.sql("SELECT password_hash FROM scholar.account_credential WHERE account_id=?")
-                .param(accountId)
+    public String passwordHash(UUID sessionId, UUID accountId) {
+        return jdbc.sql(
+                        """
+                SELECT c.password_hash FROM scholar.account_credential c
+                JOIN scholar.valid_session s ON s.account_id=c.account_id
+                WHERE s.id=? AND c.account_id=?
+                """)
+                .params(sessionId, accountId)
                 .query(String.class)
                 .optional()
                 .orElseThrow(UnauthenticatedException::new);
     }
 
     @Override
-    public long replacePassword(UUID sessionId, UUID accountId, String hash) {
+    public long replacePassword(UUID sessionId, UUID accountId, String previous, String hash) {
         // password_revocation 触发器递增账号版本并撤销全部会话，更新后重新读取版本。
         int updated =
                 jdbc.sql(
                                 """
-                UPDATE scholar.account_credential SET password_hash=? WHERE account_id=?
+                UPDATE scholar.account_credential SET password_hash=? WHERE account_id=? AND password_hash=?
                 AND EXISTS (SELECT FROM scholar.valid_session WHERE id=? AND account_id=?)
                 """)
-                        .params(hash, accountId, sessionId, accountId)
+                        .params(hash, accountId, previous, sessionId, accountId)
                         .update();
         if (updated != 1) throw new UnauthenticatedException();
         return jdbc.sql("SELECT version FROM scholar.user_account WHERE id=?")

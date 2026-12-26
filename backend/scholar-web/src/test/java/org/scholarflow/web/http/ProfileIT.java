@@ -14,6 +14,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.scholarflow.auth.api.Account;
+import org.scholarflow.auth.api.AccountProfiles;
 import org.scholarflow.auth.api.Accounts;
 import org.scholarflow.auth.api.Sessions;
 import org.scholarflow.common.testing.RoleDatabase;
@@ -26,12 +27,15 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
-/** AUTH-05，T-33、T-36。真实会话、受限网站角色及 PostgreSQL 触发器。 */
+/** AUTH-05，T-33、T-35、T-36。真实会话、受限网站角色及 PostgreSQL 触发器。 */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ProfileIT {
     private static final String ME = "https://localhost:443/api/v1/accounts/me";
@@ -345,6 +349,62 @@ class ProfileIT {
                     .containsExactlyInAnyOrder(200, 409);
         }
         assertThat(profile(device).get("version").intValue()).isEqualTo(2);
+    }
+
+    @Test
+    void passwordPreparationCannotRunInsideTheWriteTransaction() {
+        var profiles = app.getBean(AccountProfiles.class);
+        var session = sessions.resolve(device.getValue()).orElseThrow();
+        var tx = new TransactionTemplate(app.getBean(PlatformTransactionManager.class));
+        String next = UUID.randomUUID().toString();
+        assertThatThrownBy(
+                        () ->
+                                tx.execute(
+                                        status ->
+                                                profiles.preparePassword(session, password, next)))
+                .isInstanceOf(IllegalTransactionStateException.class);
+        var prepared = profiles.preparePassword(session, password, next);
+        assertThatThrownBy(() -> profiles.changePassword(session, prepared))
+                .isInstanceOf(IllegalTransactionStateException.class);
+    }
+
+    @Test
+    void rejectsUnchangedPasswordWithoutRevokingSessionsOrConsumingKey() throws Exception {
+        var key = UUID.randomUUID();
+        write(put(ME + "/password"), change(1, password, password), key)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.message").value("新密码不能与原密码相同"))
+                .andExpect(header().doesNotExist("Set-Cookie"));
+        assertThat(profile(device).get("version").intValue()).isOne();
+        assertThat(count("SELECT count(*) FROM request_receipt WHERE request_key=?", key)).isZero();
+        assertThat(count("SELECT count(*) FROM audit_log WHERE object_id=?", owner.id())).isZero();
+        write(put(ME + "/password"), change(1, password, UUID.randomUUID().toString()), key)
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void limitsWrongCurrentPasswordsAcrossDevicesButNotOtherAccounts() throws Exception {
+        String next = UUID.randomUUID().toString();
+        for (int i = 0; i < 5; i++) {
+            write(put(ME + "/password"), change(1, "wrong", next), UUID.randomUUID())
+                    .andExpect(status().isUnauthorized());
+        }
+        device = login(owner, password);
+        var key = UUID.randomUUID();
+        var limited =
+                write(put(ME + "/password"), change(1, password, next), key)
+                        .andExpect(status().isTooManyRequests())
+                        .andExpect(jsonPath("$.code").value("RATE_LIMITED"))
+                        .andExpect(header().doesNotExist("Set-Cookie"))
+                        .andReturn()
+                        .getResponse();
+        assertThat(Integer.parseInt(limited.getHeader("Retry-After"))).isBetween(1, 900);
+        assertThat(count("SELECT count(*) FROM request_receipt WHERE request_key=?", key)).isZero();
+        assertThat(profile(device).get("version").intValue()).isOne();
+        var other = accounts.createResearcher("separate_limits", password);
+        device = login(other, password);
+        write(put(ME + "/password"), change(1, password, next), key).andExpect(status().isOk());
     }
 
     @Test

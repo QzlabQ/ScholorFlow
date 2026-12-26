@@ -107,7 +107,7 @@ public class SessionController {
         SessionGrant grant;
         try {
             grant =
-                    attempts.login(
+                    attempts.verify(
                             input.loginName(),
                             () ->
                                     sessions.login(

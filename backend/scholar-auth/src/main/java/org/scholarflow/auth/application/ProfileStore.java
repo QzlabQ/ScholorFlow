@@ -11,7 +11,7 @@ public interface ProfileStore {
 
     void update(UUID sessionId, UUID accountId, Map<Field, String> changes);
 
-    String passwordHash(UUID accountId);
+    String passwordHash(UUID sessionId, UUID accountId);
 
-    long replacePassword(UUID sessionId, UUID accountId, String hash);
+    long replacePassword(UUID sessionId, UUID accountId, String previous, String hash);
 }

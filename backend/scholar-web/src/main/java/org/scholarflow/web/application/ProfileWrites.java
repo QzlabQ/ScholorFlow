@@ -1,5 +1,6 @@
 package org.scholarflow.web.application;
 
+import java.time.Clock;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -11,6 +12,7 @@ import org.scholarflow.common.api.AuditTrail;
 import org.scholarflow.common.api.RequestContext;
 import org.scholarflow.web.application.WriteReceipts.Request;
 import org.scholarflow.web.application.WriteReceipts.Result;
+import org.scholarflow.web.security.LoginAttempts;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.node.JsonNodeFactory;
 
@@ -24,18 +26,21 @@ public final class ProfileWrites {
     private final RequestFingerprint fingerprints;
     private final ProfileResults results;
     private final AuditTrail audit;
+    private final LoginAttempts passwordAttempts;
 
     ProfileWrites(
             AccountProfiles profiles,
             WriteReceipts receipts,
             RequestFingerprint fingerprints,
             ProfileResults results,
-            AuditTrail audit) {
+            AuditTrail audit,
+            Clock clock) {
         this.profiles = profiles;
         this.receipts = receipts;
         this.fingerprints = fingerprints;
         this.results = results;
         this.audit = audit;
+        this.passwordAttempts = new LoginAttempts(clock);
     }
 
     public Profile updateProfile(Call call, Map<Field, String> changes) {
@@ -79,15 +84,25 @@ public final class ProfileWrites {
                         .put("expected_version", call.version())
                         .put("current_password", current)
                         .put("new_password", replacement);
+        var content = fingerprints.json(body);
+        var account = profiles.getProfile(call.session()).account();
+        var stored = receipts.completed(new WriteReceipts.Account(account.id()), request, content);
+        if (stored.isPresent()) return Long.parseLong(stored.get().reference());
+        if (account.version() != call.version())
+            throw new WriteReceipts.Conflict("对象版本已变化，请重新读取后提交");
+
+        var prepared =
+                passwordAttempts.verify(
+                        account.id().toString(),
+                        () -> profiles.preparePassword(call.session(), current, replacement));
         var outcome =
                 receipts.execute(
                         request,
-                        fingerprints.json(body),
+                        content,
                         () -> authorize(call),
                         () -> profiles.lockVersion(call.session()),
                         ignored -> {
-                            long version =
-                                    profiles.changePassword(call.session(), current, replacement);
+                            long version = profiles.changePassword(call.session(), prepared);
                             recordChange(call, request.operation(), version);
                             return new Result(200, Long.toString(version));
                         });

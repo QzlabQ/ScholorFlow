@@ -1,6 +1,7 @@
 package org.scholarflow.auth.application;
 
 import java.util.Map;
+import java.util.UUID;
 import org.scholarflow.auth.api.AccountProfiles;
 import org.scholarflow.auth.api.AuthenticatedSession;
 import org.scholarflow.auth.api.UnauthenticatedException;
@@ -40,15 +41,35 @@ public class ProfileService implements AccountProfiles {
         return getProfile(session);
     }
 
+    private record Verified(UUID sessionId, UUID accountId, String previous, String replacement)
+            implements PreparedPassword {
+        @Override
+        public String toString() {
+            return "Verified[redacted]";
+        }
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.NEVER)
+    public PreparedPassword preparePassword(
+            AuthenticatedSession session, String currentPassword, String newPassword) {
+        int length = newPassword.codePointCount(0, newPassword.length());
+        if (length < 12 || length > 128 || newPassword.equals(currentPassword))
+            throw new IllegalArgumentException("new_password");
+        var id = session.account().id();
+        String previous = profiles.passwordHash(session.id(), id);
+        if (!passwords.matches(currentPassword, previous)) throw new UnauthenticatedException();
+        return new Verified(session.id(), id, previous, passwords.encode(newPassword));
+    }
+
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
-    public long changePassword(
-            AuthenticatedSession session, String currentPassword, String newPassword) {
-        var id = session.account().id();
-        if (!passwords.matches(currentPassword, profiles.passwordHash(id)))
+    public long changePassword(AuthenticatedSession session, PreparedPassword prepared) {
+        if (!(prepared instanceof Verified verified)
+                || !verified.sessionId().equals(session.id())
+                || !verified.accountId().equals(session.account().id()))
             throw new UnauthenticatedException();
-        int length = newPassword.codePointCount(0, newPassword.length());
-        if (length < 12 || length > 128) throw new IllegalArgumentException("new_password");
-        return profiles.replacePassword(session.id(), id, passwords.encode(newPassword));
+        return profiles.replacePassword(
+                session.id(), session.account().id(), verified.previous(), verified.replacement());
     }
 }

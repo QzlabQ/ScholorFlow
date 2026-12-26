@@ -356,6 +356,8 @@ class AccountPersistenceTest {
         var account = accounts.createResearcher(login, oldPassword);
         var grant = sessions.login(login, oldPassword, false);
         var session = sessions.resolve(grant.token()).orElseThrow();
+        var prepared = profiles.preparePassword(session, oldPassword, replacement);
+        assertThat(prepared.toString()).doesNotContain(oldPassword, replacement, "argon2");
         transaction.executeWithoutResult(
                 status -> {
                     assertThat(profiles.lockVersion(session)).isOne();
@@ -374,8 +376,7 @@ class AccountPersistenceTest {
                     assertThat(updated.institutionName()).isEqualTo("自述单位");
                     assertThat(updated.toString()).doesNotContain("profile@example.org", "自述单位");
                     assertThat(profiles.lockVersion(session)).isEqualTo(2);
-                    assertThat(profiles.changePassword(session, oldPassword, replacement))
-                            .isEqualTo(3);
+                    assertThat(profiles.changePassword(session, prepared)).isEqualTo(3);
                     assertThat(sessions.resolve(grant.token())).isEmpty();
                     assertThat(accounts.verify(login, replacement)).isPresent();
                     status.setRollbackOnly();
@@ -395,6 +396,12 @@ class AccountPersistenceTest {
         var grant = sessions.login(first.loginName(), password, false);
         var session = sessions.resolve(grant.token()).orElseThrow();
         var mismatch = new AuthenticatedSession(session.id(), other, session.expiresAt(), null);
+        var prepared = profiles.preparePassword(session, password, UUID.randomUUID().toString());
+        assertThatThrownBy(
+                        () ->
+                                transaction.execute(
+                                        status -> profiles.changePassword(mismatch, prepared)))
+                .isInstanceOf(UnauthenticatedException.class);
         assertThatThrownBy(() -> profiles.getProfile(mismatch))
                 .isInstanceOf(UnauthenticatedException.class);
         sessions.logout(grant.token());
@@ -413,11 +420,7 @@ class AccountPersistenceTest {
         assertThatThrownBy(
                         () ->
                                 transaction.execute(
-                                        status ->
-                                                profiles.changePassword(
-                                                        session,
-                                                        password,
-                                                        UUID.randomUUID().toString())))
+                                        status -> profiles.changePassword(session, prepared)))
                 .isInstanceOf(UnauthenticatedException.class);
         assertThat(accounts.verify(first.loginName(), password)).contains(first);
     }

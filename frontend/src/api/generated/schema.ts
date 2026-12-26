@@ -3,7 +3,7 @@
  * Do not make direct changes to the file.
  */
 
-// 接口定义文件摘要 (SHA-256) 514658b4e09b70aa20653fddbcedc9f2f1b4e5b4f128d9137d634a9436bf1709
+// 接口定义文件摘要 (SHA-256) 9c09ed5816ff9b1e0dd08b2c94d93b6947543c22324ce04c23a834f05d2aedfb
 
 export interface paths {
   '/sessions': {
@@ -1216,7 +1216,7 @@ export interface paths {
     get?: never
     /**
      * 修改本人密码
-     * @description 核对原密码和版本，更新后撤销全部会话并清除 Cookie。
+     * @description 新旧密码相同时返回 400。原密码错误返回 401，同一账号在 15 分钟内连续输错 5 次后，后续请求返回 429，Retry-After 表示还需等待的秒数。版本过期返回 409。更新后撤销全部会话并清除 Cookie。
      */
     put: operations['changePassword']
     post?: never

@@ -12,6 +12,8 @@ psql -X -v ON_ERROR_STOP=1 -f sql/02_rules.sql
 psql -X -v ON_ERROR_STOP=1 -f sql/03_query.sql
 psql -X -v ON_ERROR_STOP=1 -f sql/04_contract.sql
 psql -X -v ON_ERROR_STOP=1 -f sql/05_accounts.sql
+psql -X -v ON_ERROR_STOP=1 -f sql/06_cache_epoch.sql
+psql -X -v ON_ERROR_STOP=1 -f sql/08_match_evidence.sql
 ```
 
 连接参数通过本地 PostgreSQL 客户端配置提供。云上使用 RDS 实例的内网连接信息与 SSL 证书，后台和在线应用分别授权。数据库账号由部署环境创建。业务连接使用带模式名的对象名，或在事务中设置 `SET LOCAL search_path=scholar,pg_catalog`。

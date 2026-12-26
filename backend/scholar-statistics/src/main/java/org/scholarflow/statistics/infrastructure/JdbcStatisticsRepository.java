@@ -47,14 +47,28 @@ public final class JdbcStatisticsRepository implements StatisticsRepository {
     @Override
     public StatisticsSnapshot load(StatisticsQuery query) {
         Objects.requireNonNull(query, "query");
-        StatisticsSnapshot snapshot = transactions.execute(status -> loadInTransaction(query));
+        return read(Optional.of(query));
+    }
+
+    public StatisticsSnapshot loadRelations() {
+        return read(Optional.empty());
+    }
+
+    private StatisticsSnapshot read(Optional<StatisticsQuery> annualQuery) {
+        StatisticsSnapshot snapshot =
+                transactions.execute(status -> loadInTransaction(annualQuery));
         return Objects.requireNonNull(snapshot, "transaction returned no snapshot");
     }
 
-    private StatisticsSnapshot loadInTransaction(StatisticsQuery query) {
-        long dataVersion =
-                jdbc.sql("SELECT version FROM cache_epoch WHERE namespace = 'public'")
-                        .query(Long.class)
+    private StatisticsSnapshot loadInTransaction(Optional<StatisticsQuery> annualQuery) {
+        // 关系变更和撤回都会推进公开版本，即使没有剩余公开成果也能读取更新时间。
+        PublicVersion version =
+                jdbc.sql("SELECT version, updated_at FROM cache_epoch WHERE namespace = 'public'")
+                        .query(
+                                (rs, row) ->
+                                        new PublicVersion(
+                                                rs.getLong("version"),
+                                                rs.getTimestamp("updated_at").toInstant()))
                         .single();
 
         Map<UUID, MutableWork> works = new LinkedHashMap<>();
@@ -70,8 +84,12 @@ public final class JdbcStatisticsRepository implements StatisticsRepository {
             }
         }
 
-        Map<UUID, String> domainNames = names("SELECT id, name FROM domain");
-        Map<UUID, String> institutionNames = names("SELECT id, name FROM institution");
+        Map<UUID, String> domainNames =
+                annualQuery.isPresent()
+                        ? names("SELECT id, name FROM domain WHERE enabled")
+                        : Map.of();
+        Map<UUID, String> institutionNames =
+                names("SELECT id, name FROM institution WHERE is_public");
 
         jdbc.sql(
                         """
@@ -119,9 +137,10 @@ public final class JdbcStatisticsRepository implements StatisticsRepository {
                         })
                 .list();
 
+        Map<UUID, String> scholarNames = new LinkedHashMap<>();
         jdbc.sql(
                         """
-                        SELECT c.achievement_id, c.scholar_id
+                        SELECT c.achievement_id, c.scholar_id, s.name
                         FROM contribution c
                         JOIN public_work w ON w.id = c.achievement_id
                         JOIN scholar s ON s.id = c.scholar_id AND s.is_public
@@ -132,22 +151,26 @@ public final class JdbcStatisticsRepository implements StatisticsRepository {
                             MutableWork work =
                                     works.get(resultSet.getObject("achievement_id", UUID.class));
                             if (work != null) {
-                                work.confirmedScholarIds.add(
-                                        resultSet.getObject("scholar_id", UUID.class));
+                                UUID id = resultSet.getObject("scholar_id", UUID.class);
+                                work.confirmedScholarIds.add(id);
+                                if (annualQuery.isEmpty())
+                                    scholarNames.putIfAbsent(id, resultSet.getString("name"));
                             }
                             return rowNumber;
                         })
                 .list();
 
-        Map<Integer, AnnualCoverage> coverage = annualCoverage(query, dataVersion);
+        Map<Integer, AnnualCoverage> coverage =
+                annualQuery.map(q -> annualCoverage(q, version.number())).orElseGet(Map::of);
         List<PublicWork> immutableWorks = works.values().stream().map(MutableWork::build).toList();
-        Instant updatedAt =
-                immutableWorks.stream()
-                        .map(PublicWork::updatedAt)
-                        .max(Instant::compareTo)
-                        .orElse(Instant.EPOCH);
         return new StatisticsSnapshot(
-                dataVersion, updatedAt, immutableWorks, domainNames, institutionNames, coverage);
+                version.number(),
+                version.updatedAt(),
+                immutableWorks,
+                domainNames,
+                institutionNames,
+                coverage,
+                scholarNames);
     }
 
     private Map<UUID, String> names(String sql) {
@@ -234,6 +257,8 @@ public final class JdbcStatisticsRepository implements StatisticsRepository {
     private static String sortedIds(Set<UUID> values) {
         return String.join(",", values.stream().map(UUID::toString).sorted().toList());
     }
+
+    private record PublicVersion(long number, Instant updatedAt) {}
 
     private record WorkRow(UUID id, AchievementType type, Integer year, Instant updatedAt) {}
 

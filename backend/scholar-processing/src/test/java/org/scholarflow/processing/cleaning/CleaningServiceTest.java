@@ -578,6 +578,35 @@ class CleaningServiceTest {
                                                         record))));
     }
 
+    @Test
+    void t13WithinBatchSourceNumbersRespectTypeAndIssuingScope() {
+        var rows =
+                service.clean(
+                        batch(
+                                row(1, scoped("paper", "Journal")),
+                                row(2, scoped("paper", "Conference")),
+                                row(3, scoped("project", "Journal")),
+                                row(4, scoped("paper", "ＪＯＵＲＮＡＬ"))));
+        assertThat(rows)
+                .extracting(ProcessingResult::status)
+                .containsExactly(
+                        Status.ACCEPTED, Status.ACCEPTED, Status.ACCEPTED, Status.DUPLICATE);
+    }
+
+    private static RawRecord scoped(String type, String scope) {
+        return new RawRecord(
+                UUID.randomUUID(),
+                source("目录", "42"),
+                type,
+                "题名",
+                "2024",
+                List.of(new RawRecord.Identifier(IdentifierKind.SOURCE_RECORD, scope, "４２")),
+                List.of(),
+                List.of(),
+                List.of(),
+                0);
+    }
+
     private static RawRecord paper(
             String sourceName,
             String sourceRecordId,

@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import jakarta.servlet.Filter;
+import jakarta.servlet.http.Cookie;
 import java.nio.file.Path;
 import java.util.Optional;
 import java.util.Set;
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.scholarflow.common.api.*;
 import org.scholarflow.common.api.AuditTrail.*;
 import org.scholarflow.common.testing.RoleDatabase;
+import org.scholarflow.web.security.CsrfTokens;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -281,7 +283,11 @@ class AuditTrailTest {
                         post("https://localhost:443/api/v1/test-achievement")
                                 .secure(true)
                                 .header("Origin", "https://localhost")
-                                .header("X-CSRF-Token", UUID.randomUUID().toString())
+                                .cookie(new Cookie(CsrfTokens.GUEST_COOKIE, "a".repeat(43)))
+                                .header(
+                                        "X-CSRF-Token",
+                                        app.getBean(CsrfTokens.class)
+                                                .issue(CsrfTokens.guestBinding("a".repeat(43))))
                                 .header("Idempotency-Key", UUID.randomUUID().toString())
                                 .header("X-Request-Id", actor.request().requestId().toString())
                                 .contentType("application/json")

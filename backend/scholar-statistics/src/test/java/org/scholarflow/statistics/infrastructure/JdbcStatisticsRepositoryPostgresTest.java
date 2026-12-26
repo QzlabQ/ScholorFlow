@@ -64,7 +64,8 @@ class JdbcStatisticsRepositoryPostgresTest {
                             "V002__business_rules.sql",
                             "V003__queries.sql",
                             "V004__api_contract.sql",
-                            "V005__accounts.sql")) {
+                            "V005__accounts.sql",
+                            "V006__cache_epoch.sql")) {
                 statement.execute(Files.readString(Path.of("../db/migration", file)));
                 connection.commit();
             }

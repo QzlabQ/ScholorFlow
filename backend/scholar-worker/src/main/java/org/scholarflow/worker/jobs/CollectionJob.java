@@ -6,6 +6,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import org.scholarflow.collection.api.CollectionFailure;
 import org.scholarflow.collection.api.CollectionRunner;
 import org.scholarflow.collection.api.TaskLeases;
 import org.scholarflow.collection.api.TaskLeases.Lease;
@@ -109,12 +110,16 @@ public final class CollectionJob implements AutoCloseable {
             if (!active()) return;
             var renewal = heartbeats.scheduleWithFixedDelay(this::renew, 30, 30, TimeUnit.SECONDS);
             boolean success;
+            TaskLeases.Failure classified = null;
             try {
                 runner.orElseThrow().run(lease, this::active);
                 success = true;
             } catch (InterruptedException interrupted) {
                 worker.interrupt();
                 return;
+            } catch (CollectionFailure failure) {
+                classified = failure.failure();
+                success = false;
             } catch (RuntimeException failure) {
                 success = false;
             } finally {
@@ -122,6 +127,7 @@ public final class CollectionJob implements AutoCloseable {
             }
             if (!finish()) return;
             if (success) leases.complete(lease);
+            else if (classified != null) leases.fail(lease, classified);
             else leases.fail(lease);
         }
     }

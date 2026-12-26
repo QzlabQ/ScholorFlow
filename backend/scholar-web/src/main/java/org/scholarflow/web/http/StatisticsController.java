@@ -1,18 +1,17 @@
 package org.scholarflow.web.http;
 
-import static org.scholarflow.common.api.ApplicationError.Code.INVALID_INPUT;
+import static org.scholarflow.web.http.StatisticsParameters.filterResponse;
+import static org.scholarflow.web.http.StatisticsParameters.filters;
+import static org.scholarflow.web.http.StatisticsParameters.invalid;
+import static org.scholarflow.web.http.StatisticsParameters.single;
+import static org.scholarflow.web.http.StatisticsParameters.values;
 
 import jakarta.servlet.http.HttpServletRequest;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 import org.scholarflow.statistics.api.StatisticsQuery;
-import org.scholarflow.statistics.api.StatisticsQuery.AchievementType;
 import org.scholarflow.statistics.api.StatisticsQuery.Dimension;
 import org.scholarflow.statistics.api.StatisticsQuery.DomainMode;
 import org.scholarflow.statistics.api.StatisticsQuery.Metric;
@@ -51,35 +50,20 @@ final class StatisticsController {
             throw invalid();
         }
         try {
+            var filters = filters(request);
             return new StatisticsQuery(
                     metric(single(request, "metric")),
                     values(request, "dimensions", StatisticsController::dimension),
                     mode(single(request, "domain_mode")),
-                    integer(single(request, "year_from")),
-                    integer(single(request, "year_to")),
-                    new LinkedHashSet<>(values(request, "type", StatisticsController::type)),
-                    new LinkedHashSet<>(values(request, "domain_id", StatisticsController::uuid)),
-                    new LinkedHashSet<>(
-                            values(request, "institution_id", StatisticsController::uuid)),
-                    new LinkedHashSet<>(values(request, "author_id", StatisticsController::uuid)));
+                    filters.yearFrom(),
+                    filters.yearTo(),
+                    filters.types(),
+                    filters.domainIds(),
+                    filters.institutionIds(),
+                    filters.authorIds());
         } catch (IllegalArgumentException error) {
             throw invalid();
         }
-    }
-
-    private static String single(HttpServletRequest request, String name) {
-        String[] values = request.getParameterValues(name);
-        if (values == null) {
-            return null;
-        }
-        if (values.length != 1 || values[0].isBlank()) {
-            throw invalid();
-        }
-        return values[0].trim();
-    }
-
-    private static Integer integer(String value) {
-        return value == null ? null : Integer.valueOf(value);
     }
 
     private static Metric metric(String value) {
@@ -114,48 +98,6 @@ final class StatisticsController {
         };
     }
 
-    private static AchievementType type(String value) {
-        return switch (value) {
-            case "paper" -> AchievementType.PAPER;
-            case "patent" -> AchievementType.PATENT;
-            case "project" -> AchievementType.PROJECT;
-            case "award" -> AchievementType.AWARD;
-            default -> throw invalid();
-        };
-    }
-
-    private static UUID uuid(String value) {
-        UUID id = UUID.fromString(value);
-        if (!id.toString().equalsIgnoreCase(value)) {
-            throw invalid();
-        }
-        return id;
-    }
-
-    private static <T> List<T> values(
-            HttpServletRequest request,
-            String name,
-            java.util.function.Function<String, T> parser) {
-        String[] raw = request.getParameterValues(name);
-        if (raw == null || raw.length == 0) {
-            if (name.equals("dimensions")) {
-                throw invalid();
-            }
-            return List.of();
-        }
-        List<T> parsed = new ArrayList<>();
-        for (String value : raw) {
-            if (value == null || value.isBlank()) {
-                throw invalid();
-            }
-            parsed.add(parser.apply(value.trim()));
-        }
-        if (new LinkedHashSet<>(parsed).size() != parsed.size()) {
-            throw invalid();
-        }
-        return List.copyOf(parsed);
-    }
-
     private static Map<String, Object> response(StatisticsResult result) {
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("sample_count", result.sampleCount());
@@ -178,33 +120,7 @@ final class StatisticsController {
                 query.dimensions().stream()
                         .map(dimension -> dimension.name().toLowerCase(Locale.ROOT))
                         .toList());
-        if (query.yearFrom() != null) {
-            result.put("year_from", query.yearFrom());
-        }
-        if (query.yearTo() != null) {
-            result.put("year_to", query.yearTo());
-        }
-        if (!query.types().isEmpty()) {
-            result.put(
-                    "type",
-                    query.types().stream()
-                            .map(type -> type.name().toLowerCase(Locale.ROOT))
-                            .sorted()
-                            .toList());
-        }
-        if (!query.domainIds().isEmpty()) {
-            result.put(
-                    "domain_id", query.domainIds().stream().map(UUID::toString).sorted().toList());
-        }
-        if (!query.institutionIds().isEmpty()) {
-            result.put(
-                    "institution_id",
-                    query.institutionIds().stream().map(UUID::toString).sorted().toList());
-        }
-        if (!query.authorIds().isEmpty()) {
-            result.put(
-                    "author_id", query.authorIds().stream().map(UUID::toString).sorted().toList());
-        }
+        result.putAll(filterResponse(query.filters()));
         result.put("domain_mode", query.domainMode().name().toLowerCase(Locale.ROOT));
         return result;
     }
@@ -228,9 +144,5 @@ final class StatisticsController {
         result.put("coverage", group.coverage().name().toLowerCase(Locale.ROOT));
         result.put("low_sample", group.lowSample());
         return result;
-    }
-
-    private static ApiFailure invalid() {
-        return new ApiFailure(INVALID_INPUT, "请求参数或正文无效");
     }
 }

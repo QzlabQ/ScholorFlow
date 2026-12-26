@@ -15,7 +15,25 @@ public record StatisticsSnapshot(
         List<PublicWork> works,
         Map<UUID, String> domainNames,
         Map<UUID, String> institutionNames,
-        Map<Integer, AnnualCoverage> annualCoverage) {
+        Map<Integer, AnnualCoverage> annualCoverage,
+        Map<UUID, String> scholarNames) {
+    public StatisticsSnapshot(
+            long dataVersion,
+            Instant updatedAt,
+            List<PublicWork> works,
+            Map<UUID, String> domainNames,
+            Map<UUID, String> institutionNames,
+            Map<Integer, AnnualCoverage> annualCoverage) {
+        this(
+                dataVersion,
+                updatedAt,
+                works,
+                domainNames,
+                institutionNames,
+                annualCoverage,
+                Map.of());
+    }
+
     public StatisticsSnapshot {
         if (dataVersion <= 0) {
             throw new IllegalArgumentException("dataVersion must be positive");
@@ -29,6 +47,7 @@ public record StatisticsSnapshot(
                 Collections.unmodifiableMap(
                         new LinkedHashMap<>(
                                 Objects.requireNonNull(institutionNames, "institutionNames")));
+        scholarNames = Map.copyOf(scholarNames);
         annualCoverage =
                 Collections.unmodifiableMap(
                         new LinkedHashMap<>(

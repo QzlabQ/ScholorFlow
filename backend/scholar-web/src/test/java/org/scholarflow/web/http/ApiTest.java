@@ -12,6 +12,7 @@ import java.net.InetSocketAddress;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.scholarflow.search.infrastructure.QueryConfiguration;
 import org.scholarflow.web.infrastructure.SearchHealthIndicator;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.MediaType;
@@ -26,7 +27,11 @@ import tools.jackson.databind.ObjectMapper;
 
 class ApiTest {
     private final ObjectMapper mapper = new ObjectMapper();
-    private final MockMvc mvc = build(new SearchHealthIndicator(new MockEnvironment()));
+    private final MockMvc mvc = build(health(new MockEnvironment()));
+
+    private SearchHealthIndicator health(MockEnvironment env) {
+        return new SearchHealthIndicator(new QueryConfiguration().searchReader(env));
+    }
 
     private MockMvc build(SearchHealthIndicator health) {
         return MockMvcBuilders.standaloneSetup(new Fixture())
@@ -250,18 +255,18 @@ class ApiTest {
                                 "scholarflow.search.url",
                                 "http://127.0.0.1:" + server.getAddress().getPort());
         try {
-            var health = new SearchHealthIndicator(env);
+            var health = health(env);
             var online = build(health);
             online.perform(get("/api/v1/search")).andExpect(status().isOk());
             online.perform(get("/api/v1/suggestions?q=ok"))
                     .andExpect(status().isServiceUnavailable())
                     .andExpect(jsonPath("$.message").value("检索服务暂不可用"));
             failed.set(1);
-            assertThat(new SearchHealthIndicator(env).available()).isFalse();
+            assertThat(health(env).available()).isFalse();
         } finally {
             server.stop(0);
         }
-        var health = new SearchHealthIndicator(env);
+        var health = health(env);
         var offline = build(health);
         assertThat(health.health().getStatus().getCode()).isEqualTo("DEGRADED");
         offline.perform(get("/api/v1/search")).andExpect(status().isServiceUnavailable());

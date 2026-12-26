@@ -12,7 +12,11 @@ public interface Accounts {
     boolean isLoginNameTaken(String loginName);
 
     /** 保存科研人员账号与凭据，可参与调用方的注册事务。 */
-    Account createResearcher(String loginName, String password);
+    default Account createResearcher(String loginName, String password) {
+        return createResearcher(loginName, password, new ResearcherProfile(null, null, null));
+    }
+
+    Account createResearcher(String loginName, String password, ResearcherProfile profile);
 
     /** 不存在、停用及密码错误均返回空结果。 */
     Optional<Account> verify(String loginName, String password);

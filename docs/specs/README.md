@@ -29,6 +29,7 @@
 
 [PROC-01 / #50](https://github.com/QzlabQ/ScholorFlow/issues/50) 已在 `backend/scholar-processing` 的 `org.scholarflow.processing.api` 包提供批次、规范记录、匹配候选与处理结果，以及四类成果示例。公开类型测试位于 `backend/scholar-processing/src/test/java/org/scholarflow/processing/api/`；具体清洗和匹配业务仍按 MOD-01、MOD-02 继续实现。
 [PROC-02 / #51](https://github.com/QzlabQ/ScholorFlow/issues/51) 已在 `backend/scholar-processing` 的 `org.scholarflow.processing.cleaning` 包提供逐行清洗服务，支持题名、日期、标识号、署名和机构的规范化，区分接收、拒绝、重复和暂存结果，并覆盖 T-02、T-03、T-13。
+[PROC-08 / #57](https://github.com/QzlabQ/ScholorFlow/issues/57) 使用 `scholar-processing` 的 `AnnotationPredictionTest` 运行 `CleaningService` 和 `MatchingService`，以 `scripts/data/match_quality.py` 核对归档标注、冻结配置并计算调参集与留出集指标。手算与归档数据检查位于 `scripts/data/test_match_quality.py`；评测结果保存在本地 `.local/quality/`。
 [DEV-13 / #25](https://github.com/QzlabQ/ScholorFlow/issues/25) 为各模块提供前端接口类型。`frontend/scripts/api-types.ts` 从 [OpenAPI](../构件设计/接口设计/openapi.yaml) 生成 `frontend/src/api/generated/schema.ts`。`frontend/scripts/api-types.test.ts` 检查生成文件过期、可选项、文件传输和组合条件。[工作流测试](../../scripts/test_workflows.py)核对 `.github/workflows/ci.yml` 的前端检查入口。
 
 [DEV-05 / #17](https://github.com/QzlabQ/Platform-for-Sharing-Academic-Achievements/issues/17) 提供[本地迁移命令](../../scripts/migrate.py)。迁移文件位于 `backend/db/migration/`，可通过[命令测试](../../scripts/test_migrate.py)和[数据库迁移验证](../测试与验证指南.md#数据库迁移验证)复查账号权限、升级和重复启动。
@@ -37,7 +38,9 @@
 
 [DEV-12 / #24](https://github.com/QzlabQ/ScholorFlow/issues/24) 的[后端检查](../测试与验证指南.md#后端检查与报告)包含 T-20 事务回滚（`backend/scholar-web/src/test/java/org/scholarflow/web/TransactionIT.java`）、T-22 [并发验证](../构件设计/数据库设计/tests/concurrency.py)和 MOD-03 检索测试（`tests/integration/test_local_search.py`）。[覆盖率测试](../../scripts/test_backend_coverage.py)核对各模块的最低要求与报告缺失时的处理。
 
-[DATA-04 / #31](https://github.com/QzlabQ/ScholorFlow/issues/31) 为 [MOD-02](MOD-02.md) 提供模拟配对样本。复核说明见 `tests/fixtures/annotations/README.md`。[生成脚本](../../scripts/data/annotation_samples.py)准备成果与学者各 200 对，[标注工具](../../scripts/data/annotations.py)保存双人判断及复议依据，按对象分开调参集和留出集。[流程测试](../../scripts/data/test_annotations.py)核对 T-02、T-04、T-28 相关输入及分组隔离。人工复核进度和算法评估结果另行记录。
+[DATA-04 / #31](https://github.com/QzlabQ/ScholorFlow/issues/31) 为 [MOD-02](MOD-02.md) 提供模拟配对样本。复核说明见 `tests/fixtures/annotations/README.md`。[生成脚本](../../scripts/data/annotation_samples.py)准备成果与学者各 200 对，[标注工具](../../scripts/data/annotations.py)保存双人判断及复议依据，按对象分开调参集和留出集。[流程测试](../../scripts/data/test_annotations.py)核对 T-02、T-04、T-28 相关输入及分组隔离。
+
+人工标注保存在 `tests/fixtures/annotations/reviewed/`，共 400 对，包含 800 条独立判断和 66 对复议结果。`final/tuning.jsonl` 含 280 对，规则和阈值确定后再用 `final/holdout.jsonl` 的 120 对进行评估。`final/manifest.json` 记录各组数量及文件摘要。每条判断中的 `file` 以 `reviewed/` 为起点，`line` 指向原表中的行号。首轮缺少表号的 324 对沿用 `original` 和 `independent` 区分原表与独立补标表。
 
 ## 共同约定
 

@@ -1,0 +1,26 @@
+{
+  "algorithm_version": "match-v1",
+  "cleaner_version": "clean-v1",
+  "thresholds": {
+    "achievement_review": 0.75,
+    "scholar_review": 0.7
+  },
+  "candidate_levels": [
+    "high",
+    "review"
+  ],
+  "sample_mapping": "Exact simulated institution, coauthor and domain names map to stable UUIDs; no human identity decision is inferred.",
+  "rule_selection": "Use the MOD-02 fixed match-v1 parameters. Conflict flags require review but do not recommend a merge. No threshold adjustment was made.",
+  "source_sha256": {
+    "backend/scholar-processing/src/main/java/org/scholarflow/processing/matching/ScoreCard.java": "396bac30493c6a8e2a7c32b7785cae0fd4160cdfc6144729536eb4a3b5a73a4c",
+    "backend/scholar-processing/src/main/java/org/scholarflow/processing/cleaning/CleaningService.java": "5b128f50d4227c22ec48a0d345ea356e864c3b87ba02fd3a9de5c3686625ea73",
+    "backend/scholar-processing/src/main/java/org/scholarflow/processing/cleaning/Normalization.java": "29caccef0b92efd19ed9fa2631ab029376ce1e936949de2ddb8971aa932d7a12",
+    "backend/scholar-processing/src/test/java/org/scholarflow/processing/quality/AnnotationPredictionTest.java": "f61337f08f5962c687769d80b4fed028af4a5e5d1c3066c5f2f94181673a2dba",
+    "backend/scholar-processing/src/main/java/org/scholarflow/processing/matching/WorkIdentifiers.java": "cfc143e586d0b04f218198ca02beabb8dfd16fe954faf323bbb117600b097e87",
+    "backend/scholar-processing/src/main/java/org/scholarflow/processing/matching/Similarity.java": "e21800ba190e16031fe49297b5af724d75c4292d6becda1daae585df4e52ca73",
+    "backend/scholar-processing/src/main/java/org/scholarflow/processing/matching/MatchingService.java": "42bdbd4280692c97d17179de7b950ceb426ca41d0cd0d833ed80d1a945169b26"
+  },
+  "review_only_levels": [
+    "conflict"
+  ]
+}

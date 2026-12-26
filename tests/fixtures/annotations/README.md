@@ -17,7 +17,7 @@
 | 调参集 | 140 | 140 | 420 | `88b100f6ee5f5e39873e1b44ca831da8dfe66beb299fc8063398b3c47a5298d6` |
 | 留出集 | 60 | 60 | 180 | `ac1ce691edcf35a7399ab81ac463b394d79843df10f62147a95c505b50965daf` |
 
-两组的来源记录编号、规范 DOI 和 ORCID 均无交叉。两类对象在各组中都包含匹配和非匹配样本，覆盖跨来源重复、相近题名、同名异人和跨单位任职。逐条判断和依据保存在本轮 `.local/annotations/final/`，由评估负责人单独保管。算法效果留待规则和阈值确定后测量。
+两组的来源记录编号、规范 DOI 和 ORCID 均无交叉。两类对象在各组中都包含匹配和非匹配样本，覆盖跨来源重复、相近题名、同名异人和跨单位任职。逐条判断和依据已归档在 [`reviewed/`](reviewed/)；其中 `final/` 保存调参集、留出集与清单。
 
 ## 两人独立判断
 
@@ -95,3 +95,34 @@ JSON Lines 中的每条意见都保留原文件名和行号。暂定数据仅用
 | 成果 | minimal-paper-0002 | minimal-paper-0006 | 不同成果。题名相近，均涉及数据管理，但 DOI、年份、首位作者和署名人数不同。 |
 | 学者 | minimal-paper-0002 的第 3 位 | minimal-paper-0006 的第 1 位 | 同一人。两处均署名穆飞，两家署名单位一致，任职记录分别见模拟理工大学 04 和 01。 |
 | 学者 | minimal-paper-0002 的第 1 位 | minimal-paper-0002 的第 2 位 | 不同人。两处均署名王宁，分属模拟理工大学 02 和 03，[已核实的署名记录](../scenarios/matching/minimal.json)分别指向两位学者。 |
+
+## 匹配质量评测
+
+评测程序为 [`match_quality.py`](../../../scripts/data/match_quality.py)，预测由 `scholar-processing` 的 `AnnotationPredictionTest` 调用实际清洗和匹配实现生成。先用调参集输出和已确定的[配置](quality-rules.json)生成冻结记录，再用留出集输出计算成果与学者各自的推荐准确率、召回率、每百对人工复核量，并列出错误推荐和遗漏的样本编号。冻结记录和报告放在本地 `.local/quality/` 中，保留不同评测轮次；程序不会覆盖已有文件。完成双人复核的 `reviewed/final/manifest.json`、`tuning.jsonl`、`holdout.jsonl` 是输入依据。
+
+匹配程序为每一对输出一行 JSON，调参集与留出集分别保存。每行包含 `pair_id`、`kind`、布尔值 `candidate`、布尔值 `needs_review` 和 `algorithm_version`。`candidate` 表示推荐同一对象，`needs_review` 表示这一对进入人工复核工作量。`high` 和 `review` 等级既推荐又计复核；互斥标识的 `conflict` 等级只计复核，不推荐同一对象。输出需覆盖相应分组的全部样本，算法版本须与冻结记录一致。以下两行仅说明格式，编号须换成实际标注文件中的编号：
+
+```jsonl
+{"pair_id":"P-example-1","kind":"achievement","candidate":true,"needs_review":true,"algorithm_version":"match-v1"}
+{"pair_id":"P-example-2","kind":"scholar","candidate":false,"needs_review":true,"algorithm_version":"match-v1"}
+```
+
+先用已确定的 `match-v1` 规则生成调参集预测，再登记配置及算法版本。以下命令从仓库根目录运行；实际使用时为每轮选择新的输出文件名：
+
+```powershell
+Push-Location backend
+.\mvnw.cmd -B -ntp -pl scholar-processing -am -Dtest=AnnotationPredictionTest -Dsurefire.failIfNoSpecifiedTests=false -DforkCount=0 -Dquality.input=../tests/fixtures/annotations/reviewed/final/tuning.jsonl -Dquality.output=../.local/quality/tuning-predictions.jsonl test
+Pop-Location
+python scripts/data/match_quality.py freeze --annotations tests/fixtures/annotations/reviewed/final --predictions .local/quality/tuning-predictions.jsonl --config tests/fixtures/annotations/quality-rules.json --version match-v1 --output .local/quality/frozen.json
+```
+
+冻结后生成留出集预测，并运行：
+
+```powershell
+Push-Location backend
+.\mvnw.cmd -B -ntp -pl scholar-processing -am -Dtest=AnnotationPredictionTest -Dsurefire.failIfNoSpecifiedTests=false -DforkCount=0 -Dquality.input=../tests/fixtures/annotations/reviewed/final/holdout.jsonl -Dquality.output=../.local/quality/holdout-predictions.jsonl test
+Pop-Location
+python scripts/data/match_quality.py evaluate --annotations tests/fixtures/annotations/reviewed/final --predictions .local/quality/holdout-predictions.jsonl --config tests/fixtures/annotations/quality-rules.json --frozen .local/quality/frozen.json --output .local/quality/report.json
+```
+
+报告记录样本数、正确推荐数与全部推荐数、找出的真实匹配数与全部真实匹配数、每百对人工复核量、未达到的目标以及错误样本编号。没有推荐时准确率为 `null`，不将其当作达标。`python -m unittest discover -s scripts/data -p test_match_quality.py -v` 使用独立的手算样例检查计算过程；其结果不代表算法在留出集上的表现。

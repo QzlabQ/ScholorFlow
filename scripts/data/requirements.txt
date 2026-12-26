@@ -1,3 +1,6 @@
 # Faker locale: zh_CN
 Faker==37.4.0
 tzdata==2025.2
+# 本机 seed 导入与凭据验证
+psycopg[binary]==3.3.11
+argon2-cffi==25.1.0

@@ -41,14 +41,24 @@ final class PublicDocuments {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Pattern EMAIL =
             Pattern.compile("[\\p{L}\\p{N}._%+-]+@[\\p{L}\\p{N}.-]+[.]\\p{L}{2,}");
-    private static final Pattern CONTACT = Pattern.compile("@|[0-9](?:[\\s.()/_-]*[0-9]){6}");
+    private static final Pattern AT_SIGN = Pattern.compile("@");
+    private static final Pattern PHONE = Pattern.compile("[0-9](?:[\\s.()/_-]*[0-9]){6}");
+    private static final Pattern YEAR_RANGE =
+            Pattern.compile(
+                    "(?<![0-9])(?:18|19|20|21)[0-9]{2}\\s*[-–—]\\s*(?:18|19|20|21)[0-9]{2}(?![0-9])");
+
+    private static boolean containsContact(String normalized) {
+        if (EMAIL.matcher(normalized).find() || AT_SIGN.matcher(normalized).find()) return true;
+        String withoutYearRanges = YEAR_RANGE.matcher(normalized).replaceAll("");
+        return PHONE.matcher(withoutYearRanges).find();
+    }
 
     // 只处理展示文字，DOI、ORCID 等结构化标识和对象编号保持原值。
     private static String display(String text, String fallback) {
         String normalized = Normalizer.normalize(text, Normalizer.Form.NFKC);
-        if (!CONTACT.matcher(normalized).find()) return text;
+        if (!containsContact(normalized)) return text;
         String cleaned = EMAIL.matcher(normalized).replaceAll("").strip();
-        return cleaned.isEmpty() || CONTACT.matcher(cleaned).find() ? fallback : cleaned;
+        return cleaned.isEmpty() || containsContact(cleaned) ? fallback : cleaned;
     }
 
     private static String publicText(String raw) {
@@ -97,7 +107,7 @@ final class PublicDocuments {
                     && uri.getUserInfo() == null
                     && uri.getRawFragment() == null
                     && PUBLIC_PATH.matcher(uri.getPath()).matches()
-                    && !CONTACT.matcher(uri.getPath()).find()
+                    && !containsContact(uri.getPath())
                     && (uri.getRawQuery() == null
                             || PUBLIC_QUERY.matcher(uri.getQuery()).matches())) return;
         } catch (IllegalArgumentException ignored) {
@@ -122,12 +132,12 @@ final class PublicDocuments {
             ), topics AS (
                 SELECT d.id,d.name,a.is_primary FROM domain_assignment a JOIN domain d ON d.id=a.domain_id
                 WHERE a.achievement_id=:id AND d.enabled
-            ), codes(code) AS (
-                SELECT doi FROM paper WHERE achievement_id=:id
-                UNION SELECT application_no FROM patent WHERE achievement_id=:id
-                UNION SELECT publication_no FROM patent_document WHERE patent_id=:id
-                UNION SELECT approval_no FROM research_project WHERE achievement_id=:id
-                UNION SELECT award_no FROM award WHERE achievement_id=:id
+            ), codes(identifier_type,code) AS (
+                SELECT 'doi',doi FROM paper WHERE achievement_id=:id
+                UNION SELECT 'patent_application',application_no FROM patent WHERE achievement_id=:id
+                UNION SELECT 'patent_publication',publication_no FROM patent_document WHERE patent_id=:id
+                UNION SELECT 'project_approval',approval_no FROM research_project WHERE achievement_id=:id
+                UNION SELECT 'award',award_no FROM award WHERE achievement_id=:id
             )
             SELECT jsonb_strip_nulls(jsonb_build_object(
                 'achievement_id',w.id,'type',w.type,'title',w.title,'title_normalized',a.title_normalized,
@@ -135,7 +145,16 @@ final class PublicDocuments {
                 'visibility','public','review_status','reviewed',
                 'source_name',d.source_name,'source_url',r.source_url,'collected_at',r.collected_at,
                 'quality_flags',ARRAY(SELECT flag FROM unnest(a.quality_flags) flag WHERE flag ~ '^[A-Z][A-Z0-9_]{0,63}$'),
-                'identifiers',ARRAY(SELECT code FROM codes WHERE btrim(code)<>'' ORDER BY code),
+                'identifiers',ARRAY(SELECT code FROM codes
+                    WHERE btrim(code)<>'' AND CASE identifier_type
+                        WHEN 'doi' THEN code ~ '^10[.][0-9]{4,9}/[^[:space:]]+$'
+                            AND code !~* '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}'
+                        WHEN 'patent_application' THEN code !~* '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}'
+                        WHEN 'patent_publication' THEN code !~* '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}'
+                        WHEN 'project_approval' THEN code !~* '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}'
+                        WHEN 'award' THEN code !~* '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}'
+                        ELSE false
+                    END ORDER BY code),
                 'authors',ARRAY(SELECT raw_name FROM authors ORDER BY position_no NULLS LAST,id),
                 'author_ids',ARRAY(SELECT DISTINCT scholar_id FROM authors WHERE scholar_id IS NOT NULL ORDER BY scholar_id),
                 'institution_ids',ARRAY(SELECT i.id FROM orgs o JOIN institution i ON i.id=o.institution_id
@@ -160,7 +179,7 @@ final class PublicDocuments {
                 SELECT DISTINCT i.id,i.name FROM affiliation a JOIN institution i ON i.id=a.institution_id
                 WHERE a.scholar_id=:id AND i.is_public
             ), profile AS (
-                SELECT s.id,s.name,s.version,s.orcid identifier,ps.record_id,
+                SELECT s.id,s.name,s.version,s.orcid identifier,'scholar_orcid' identifier_type,ps.record_id,
                     jsonb_build_object('scholar_id',s.id,
                         'institution_ids',ARRAY(SELECT id FROM orgs ORDER BY id),
                         'institutions',ARRAY(SELECT name FROM orgs ORDER BY id)) fields
@@ -175,7 +194,7 @@ final class PublicDocuments {
                 SELECT w.id,w.year FROM public_work w JOIN achievement_institution ai ON ai.achievement_id=w.id
                 WHERE ai.institution_id=:id
             ), profile AS (
-                SELECT i.id,i.name,i.version,i.authority_key identifier,ps.record_id,
+                SELECT i.id,i.name,i.version,i.authority_key identifier,'institution_authority_key' identifier_type,ps.record_id,
                     jsonb_build_object('institution_id',i.id,'institution_ids',ARRAY[i.id],
                         'aliases',ARRAY(SELECT alias FROM institution_alias
                         WHERE institution_id=i.id AND approved_by IS NOT NULL ORDER BY alias)) fields
@@ -196,7 +215,12 @@ final class PublicDocuments {
                 'source_name',d.source_name,'source_url',r.source_url,'collected_at',r.collected_at,
                 'updated_at',coalesce((SELECT max(u.changed_at) FROM update_record u
                     WHERE u.entity_type=:entity AND u.entity_id=p.id AND u.to_version=p.version),r.collected_at),
-                'identifiers',ARRAY(SELECT p.identifier WHERE btrim(p.identifier)<>''),
+                'identifiers',ARRAY(SELECT p.identifier WHERE btrim(p.identifier)<>'' AND CASE p.identifier_type
+                    WHEN 'scholar_orcid' THEN true
+                    WHEN 'institution_authority_key' THEN
+                        p.identifier !~* '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}'
+                    ELSE false
+                END),
                 'quality_flags','[]'::jsonb,
                 'year',(SELECT max(year) FROM works),
                 'achievement_ids',ARRAY(SELECT id FROM works ORDER BY id),

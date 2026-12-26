@@ -165,10 +165,14 @@ class PublicIndexIT {
     }
 
     private UUID paper(Integer year) {
-        return paper(year, "https://example.invalid/item?id=1");
+        return paper(year, "https://example.invalid/item?id=1", "C++");
     }
 
     private UUID paper(Integer year, String sourceUrl) {
+        return paper(year, sourceUrl, "C++");
+    }
+
+    private UUID paper(Integer year, String sourceUrl, String title) {
         UUID source = source(sourceUrl);
         return new TransactionTemplate(worker.getBean(PlatformTransactionManager.class))
                 .execute(
@@ -178,8 +182,10 @@ class PublicIndexIT {
                                     insert(
                                             """
                     INSERT INTO achievement(type,title,title_normalized,primary_source_id,year,review_status,visibility,quality_flags)
-                    VALUES ('paper','C++','c++',?,?,'reviewed','public',ARRAY['DOMAIN_CONFLICT','private@example.invalid',NULL]) RETURNING id
+                    VALUES ('paper',?,lower(?),?,?,'reviewed','public',ARRAY['DOMAIN_CONFLICT','private@example.invalid',NULL]) RETURNING id
                     """,
+                                            title,
+                                            title,
                                             source,
                                             year);
                             jdbc.sql(
@@ -188,6 +194,28 @@ class PublicIndexIT {
                                     .update();
                             jdbc.sql("INSERT INTO paper(achievement_id,doi) VALUES (?,?)")
                                     .params(id, "10.1234/a.b-" + id)
+                                    .update();
+                            return id;
+                        });
+    }
+
+    private UUID project(String approvalNo) {
+        UUID source = source();
+        return new TransactionTemplate(worker.getBean(PlatformTransactionManager.class))
+                .execute(
+                        status -> {
+                            audit();
+                            UUID id =
+                                    insert(
+                                            "INSERT INTO achievement(type,title,title_normalized,primary_source_id,year,review_status,visibility) VALUES ('project','公开项目','公开项目',?,2025,'reviewed','public') RETURNING id",
+                                            source);
+                            jdbc.sql(
+                                            "INSERT INTO achievement_source(achievement_id,record_id) VALUES (?,?)")
+                                    .params(id, source)
+                                    .update();
+                            jdbc.sql(
+                                            "INSERT INTO research_project(achievement_id,funder,approval_no) VALUES (?,'公开基金',?)")
+                                    .params(id, approvalNo)
                                     .update();
                             return id;
                         });
@@ -307,6 +335,34 @@ class PublicIndexIT {
                                 .query(String.class)
                                 .single())
                 .isEqualTo("Li li@example.invalid");
+    }
+
+    @Test
+    void filtersPrivateEmailsFromTypedIdentifiersAndPreservesYearRanges() throws Exception {
+        UUID project = project("project-owner@example.invalid");
+        assertThat(indexed(ACHIEVEMENT, project).path("identifiers").toString())
+                .doesNotContain("project-owner@example.invalid");
+
+        UUID institution =
+                insert(
+                        "INSERT INTO institution(name,is_public,authority_key) VALUES ('公开机构','true','catalog admin@example.invalid') RETURNING id");
+        jdbc.sql(
+                        "INSERT INTO profile_source(institution_id,record_id,display_allowed) VALUES (?,?,true)")
+                .params(institution, source())
+                .update();
+        assertThat(indexed(INSTITUTION, institution).path("identifiers").toString())
+                .doesNotContain("admin@example.invalid");
+
+        UUID work =
+                paper(
+                        2023,
+                        "https://example.invalid/item?id=1",
+                        "Urban development in China, 2019-2023");
+        JsonNode document = indexed(ACHIEVEMENT, work);
+        assertThat(document.path("title").asString())
+                .isEqualTo("Urban development in China, 2019-2023");
+        assertThat(document.path("title_normalized").asString())
+                .isEqualTo("urban development in china, 2019-2023");
     }
 
     @Test

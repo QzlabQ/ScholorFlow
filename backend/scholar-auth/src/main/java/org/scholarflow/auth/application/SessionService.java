@@ -14,6 +14,7 @@ import java.util.UUID;
 import org.scholarflow.auth.api.Account;
 import org.scholarflow.auth.api.Accounts;
 import org.scholarflow.auth.api.AuthenticatedSession;
+import org.scholarflow.auth.api.ResearcherProfile;
 import org.scholarflow.auth.api.SessionGrant;
 import org.scholarflow.auth.api.Sessions;
 import org.scholarflow.auth.api.UnauthenticatedException;
@@ -37,6 +38,14 @@ public final class SessionService implements Sessions {
         this.store = store;
         this.transaction = transaction;
         this.clock = clock;
+    }
+
+    @Override
+    public SessionGrant register(
+            String loginName, String password, ResearcherProfile profile, boolean rememberMe) {
+        return transaction.execute(
+                status ->
+                        issue(accounts.createResearcher(loginName, password, profile), rememberMe));
     }
 
     @Override

@@ -100,7 +100,15 @@ public final class SourceFileReader implements Closeable {
         if (csv != null) {
             CSVRecord row = nextCsv();
             if (row == null) return null;
-            if (row.size() != header.size()) return JSON.valueToTree(row.toList());
+            if (row.size() != header.size()) {
+                if (row.size() > 1) {
+                    checkIdentity(
+                            column(row, "source_name"),
+                            column(row, "file_version"),
+                            new Position(source, ordinal + 1));
+                }
+                return JSON.valueToTree(row.toList());
+            }
             var fields = JSON.createObjectNode();
             for (int i = 0; i < header.size(); i++) fields.put(header.get(i), row.get(i));
             return fields;
@@ -179,10 +187,7 @@ public final class SourceFileReader implements Closeable {
         if (!fields.isObject()) return new Parsed(raw, null, "记录格式错误", true);
         String version = text(fields, "file_version");
         String name = text(fields, "source_name");
-        if ((!version.isBlank() && !version.equals(source.version()))
-                || (!name.isBlank() && !name.equals(source.name()))) {
-            throw new StructureException(position);
-        }
+        checkIdentity(name, version, position);
         if (!matchesSchema(fields::has)) {
             return new Parsed(raw, null, "记录缺少约定字段", true);
         }
@@ -218,6 +223,19 @@ public final class SourceFileReader implements Closeable {
             return new Parsed(raw, metadata, null, false);
         } catch (IllegalArgumentException ex) {
             return new Parsed(raw, null, "出处或来源编号无效", false);
+        }
+    }
+
+    private String column(CSVRecord row, String key) {
+        int index = header.indexOf(key);
+        return index < row.size() ? row.get(index) : "";
+    }
+
+    private void checkIdentity(String name, String version, Position position)
+            throws StructureException {
+        if ((!version.isBlank() && !version.equals(source.version()))
+                || (!name.isBlank() && !name.equals(source.name()))) {
+            throw new StructureException(position);
         }
     }
 

@@ -398,6 +398,44 @@ class SourceFileReaderTest {
     }
 
     @Test
+    void malformedCsvRowsStillStopOnIdentityConflict() throws IOException {
+        for (String bad :
+                List.of(
+                        "模拟D02,v2,https://data.invalid/p,test\n",
+                        "模拟D05,sim-v1,https://data.invalid/p,test\n",
+                        ",v2,https://data.invalid/p,test\n",
+                        "模拟D02,v2,https://data.invalid/p,test,A|B,extra\n")) {
+            try (var reader = open(source(PAPER, CSV), HEADER + ROW + bad + ROW)) {
+                var failure = assertThrows(StructureException.class, () -> next(reader));
+                assertEquals(2, failure.position().ordinal());
+                assertThrows(IllegalStateException.class, () -> next(reader));
+                assertTrue(saved.isEmpty());
+            }
+        }
+        String reordered = "source_name,source_url,title,authors,file_version\n";
+        try (var reader =
+                open(
+                        source(PAPER, CSV),
+                        reordered
+                                + "模拟D02,https://data.invalid/p,test,A|B,sim-v1\n"
+                                + "模拟D05,https://data.invalid/p,test,A|B\n")) {
+            var failure = assertThrows(StructureException.class, () -> next(reader));
+            assertEquals(2, failure.position().ordinal());
+            assertTrue(saved.isEmpty());
+        }
+        var batch =
+                read(
+                        source(PAPER, CSV),
+                        HEADER + "模拟D02,sim-v1,https://data.invalid/p,test\n" + ROW);
+        assertEquals(List.of(1), batch.rejected().stream().map(r -> r.location().rowNo()).toList());
+        assertEquals(
+                List.of(2),
+                batch.input().orElseThrow().rows().stream()
+                        .map(ProcessingBatch.Row::rowNo)
+                        .toList());
+    }
+
+    @Test
     void storageFailureDoesNotReturnProgress() throws IOException {
         try (var reader = open(source(PAPER, CSV), HEADER + ROW)) {
             assertThrows(

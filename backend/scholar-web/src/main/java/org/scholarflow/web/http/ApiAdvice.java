@@ -106,6 +106,8 @@ final class ApiAdvice implements ResponseBodyAdvice<Object> {
                     case QueryTimeoutException ignored -> databaseUnavailable();
                     case org.scholarflow.web.application.WriteReceipts.Conflict conflict ->
                             new ApiFailure(CONFLICT, conflict.getMessage());
+                    case org.scholarflow.web.application.CorrectionService.NotFound ignored ->
+                            new ApiFailure(NOT_FOUND, "纠错记录不存在或不可见");
                     case RestClientException ignored ->
                             new ApiFailure(
                                     SERVICE_UNAVAILABLE,

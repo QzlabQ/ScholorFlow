@@ -661,6 +661,8 @@ def host_deploy(args: argparse.Namespace, role: str) -> None:
     prior_tag = env_tag(env_file)
     if prior_tag:
         validate_release_target(prior_tag)
+        docker_compose(role, prior_tag, ["config", "--quiet"])
+    docker_compose(role, commit, ["config", "--quiet"])
     if role == "web":
         host_migrate(args.release, manifest)
     previous_snapshot = snapshot_file(previous_file)
@@ -671,7 +673,6 @@ def host_deploy(args: argparse.Namespace, role: str) -> None:
     except OSError as error:
         raise ReleaseError(f"{role} 更新环境配置失败，未改动运行中的服务") from error
     try:
-        docker_compose(role, commit, ["config", "--quiet"])
         docker_compose(role, commit, ["up", "-d", "--wait", "--wait-timeout", "180"])
         docker_compose(role, commit, ["ps", "--format", "json"])
         if prior_tag != commit:
@@ -985,9 +986,13 @@ def main(argv: list[str] | None = None) -> int:
             if "worker" in result.stdout.splitlines():
                 docker_compose("worker", "unused", ["stop", "--timeout", "90", "worker"])
         elif args.command.startswith("host-version-"):
-            tag = installed_version(args.command.removeprefix("host-version-"))
+            role = args.command.removeprefix("host-version-")
+            tag = installed_version(role)
             if tag:
                 validate_release_target(tag)
+                docker_compose(role, tag, ["config", "--quiet"])
+            new_manifest = validate_manifest(args.release)
+            docker_compose(role, new_manifest["commit"], ["config", "--quiet"])
             print(tag)
         elif args.command.startswith("host-check-"):
             print(check_running(args.command.removeprefix("host-check-")))

@@ -148,8 +148,12 @@ class ReleaseTests(unittest.TestCase):
             migrate.assert_called_once()
             self.assertEqual((state / "web.env").read_text().splitlines()[0], "SF_IMAGE_TAG=" + "a" * 40)
             self.assertFalse((state / "active-web-sha").exists())
-            self.assertEqual([row[0] for row in actions], ["web"] * 3)
-            self.assertEqual(actions[-1][1], "a" * 40)
+            self.assertEqual(actions, [
+                ("web", "a" * 40, "config"),
+                ("web", "b" * 40, "config"),
+                ("web", "b" * 40, "up"),
+                ("web", "a" * 40, "up"),
+            ])
 
     def test_migration_failure_leaves_web_config_untouched(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -168,7 +172,10 @@ class ReleaseTests(unittest.TestCase):
                  patch.object(release, "docker_compose") as compose:
                 with self.assertRaisesRegex(release.ReleaseError, "migration failed"):
                     release.host_deploy(args, "web")
-            compose.assert_not_called()
+            self.assertEqual(
+                [call.args for call in compose.call_args_list],
+                [("web", "a" * 40, ["config", "--quiet"]), ("web", "b" * 40, ["config", "--quiet"])],
+            )
             self.assertEqual((state / "web.env").read_text(), "SF_IMAGE_TAG=" + "a" * 40 + "\n")
 
     def test_failed_first_deploy_clears_tag_and_stops_unverified_service(self):
@@ -185,7 +192,7 @@ class ReleaseTests(unittest.TestCase):
 
             def fail_new_version(role, tag, action):
                 operations.append((tag, action[0]))
-                if tag != "b" * 40 or action[0] != "down":
+                if tag != "b" * 40 or action[0] not in ("config", "down"):
                     raise release.ReleaseError("simulated failed deployment")
 
             with patch.object(release, "STATE_ROOT", state), \
@@ -679,7 +686,11 @@ class ReleaseTests(unittest.TestCase):
                  patch.object(release, "docker_compose", side_effect=fail_new_health):
                 with self.assertRaisesRegex(release.ReleaseError, "未能确认旧版恢复状态"):
                     release.host_deploy(SimpleNamespace(release=releases / new), "web")
-            self.assertFalse(any(tag == old for _, tag, _ in actions))
+            self.assertEqual(actions, [
+                ("web", old, "config"),
+                ("web", new, "config"),
+                ("web", new, "up"),
+            ])
 
     def test_unpack_interrupted_by_disk_full_cleans_staging_and_retries_cleanly(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -708,6 +719,81 @@ class ReleaseTests(unittest.TestCase):
                 release.unpack_bundle(archive, target)
             self.assertTrue((target / "release.json").is_file())
             self.assertEqual(release.validate_manifest(target)["commit"], "b" * 40)
+
+    def test_deploy_rejects_env_incompatible_with_old_compose_before_migrate(self):
+        old, new = "a" * 40, "b" * 40
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            releases = root / "releases"
+            make_release(releases / old, commit=old,
+                         compose_override={"deploy/web/compose.yaml": b"bind: ${SF_BIND_IP:?}\n"})
+            make_release(releases / new, commit=new,
+                         compose_override={"deploy/web/compose.yaml": b"bind: ${SF_SITE_IP:?}\n"})
+            put(root / "web.env", f"SF_IMAGE_TAG={old}\nSF_SITE_IP=127.0.0.1\n".encode())
+            put(root / "active-web-sha", f"{old}\n".encode())
+            put(root / "current-web", str(releases / old).encode())
+            checked = []
+
+            def fake_compose(role, tag, action):
+                checked.append((role, tag, action[0]))
+                content = (releases / tag / "deploy/web/compose.yaml").read_text(encoding="utf-8")
+                env_text = (root / "web.env").read_text(encoding="utf-8")
+                if "SF_BIND_IP" in content and "SF_BIND_IP=" not in env_text:
+                    raise release.ReleaseError("web Compose 操作失败")
+
+            with patch.object(release, "STATE_ROOT", root), \
+                 patch.object(release, "INSTALL_ROOT", root), \
+                 patch.object(release, "RELEASE_ROOT", releases), \
+                 patch.object(release, "verify_host_images"), \
+                 patch.object(release, "host_migrate") as migrate, \
+                 patch.object(release, "docker_compose", side_effect=fake_compose):
+                with self.assertRaisesRegex(release.ReleaseError, "Compose 操作失败"):
+                    release.host_deploy(SimpleNamespace(release=releases / new), "web")
+                migrate.assert_not_called()
+            self.assertEqual(checked, [("web", old, "config")])
+            self.assertEqual((root / "web.env").read_text(), f"SF_IMAGE_TAG={old}\nSF_SITE_IP=127.0.0.1\n")
+            self.assertEqual((root / "active-web-sha").read_text().strip(), old)
+
+    def test_host_version_rejects_env_incompatible_with_old_or_new_compose(self):
+        old, new = "a" * 40, "b" * 40
+        for failing_tag in (old, new):
+            with self.subTest(failing_tag=failing_tag), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                releases = root / "releases"
+                make_release(releases / old, commit=old)
+                make_release(releases / new, commit=new)
+                put(root / "web.env", f"SF_IMAGE_TAG={old}\n".encode())
+                put(root / "active-web-sha", f"{old}\n".encode())
+                checked = []
+
+                def fake_compose(role, tag, action):
+                    checked.append((role, tag, action[0]))
+                    if tag == failing_tag:
+                        raise release.ReleaseError("web Compose 操作失败")
+
+                with patch.object(release, "STATE_ROOT", root), \
+                     patch.object(release, "INSTALL_ROOT", root), \
+                     patch.object(release, "RELEASE_ROOT", releases), \
+                     patch.object(Path, "is_symlink", return_value=True), \
+                     patch.object(Path, "resolve", return_value=releases / old), \
+                     patch.object(release, "verify_host_images"), \
+                     patch.object(release, "docker_compose", side_effect=fake_compose):
+                    self.assertEqual(release.main(["host-version-web", "--release", str(releases / new)]), 2)
+                expected = [("web", old, "config")] if failing_tag == old else [("web", old, "config"), ("web", new, "config")]
+                self.assertEqual(checked, expected)
+
+    def test_deploy_sequence_aborts_before_stop_worker_when_old_env_incompatible(self):
+        events = []
+
+        def action(host, folder, name):
+            events.append(name)
+            if name == "version-web":
+                raise release.ReleaseError("web Compose 操作失败")
+            return "a" * 40
+
+        with self.assertRaisesRegex(release.ReleaseError, "Compose 操作失败"):
+            release.deploy_sequence("web", "worker", "b" * 40, lambda host, tag: tag, action)
+        self.assertEqual(events, ["version-web"])
 
     def test_quick_check_rejects_mismatched_report_run_id(self):
         tag = "b" * 40

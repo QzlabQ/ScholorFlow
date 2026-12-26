@@ -1,0 +1,109 @@
+import { isDeepStrictEqual } from 'node:util'
+import { expect, test, type Page } from '@playwright/test'
+import type { components } from '../../src/api/generated/schema'
+
+const account = {
+  account_id: crypto.randomUUID(),
+  login_name: 'reader77',
+  roles: ['researcher'],
+} satisfies components['schemas']['Account']
+
+// 仅模拟服务端，浏览器走完整的页面路由、请求客户端和响应校验。
+async function mockSession(page: Page, register: boolean) {
+  const password = crypto.randomUUID()
+  const cookie = crypto.randomUUID()
+  const csrf = crypto.randomUUID()
+  const writes: string[] = []
+  const session = { account, expires_at: new Date(Date.now() + 30 * 86400000).toISOString() }
+  let signedIn = false
+  await page.route('**/api/v1/**', async (route) => {
+    const request = route.request()
+    const method = request.method()
+    const path = new URL(request.url()).pathname
+    const id = request.headers()['x-request-id'] ?? ''
+    const headers = { 'X-Request-Id': id, 'X-Schema-Version': '1.0', 'Cache-Control': 'no-store' }
+    const meta = { request_id: id, schema_version: '1.0' }
+    if (method === 'GET' && path === '/api/v1/sessions/csrf') {
+      return route.fulfill({ headers, json: { ...meta, csrf_token: csrf } })
+    }
+    if (method === 'GET' && path === '/api/v1/sessions/current') {
+      if (signedIn) return route.fulfill({ headers, json: { ...meta, ...session } })
+      return route.fulfill({
+        status: 401,
+        headers: { ...headers, 'WWW-Authenticate': 'Session realm="ScholarFlow"' },
+        json: { ...meta, code: 'UNAUTHENTICATED', message: '请登录' },
+      })
+    }
+    writes.push(method + ' ' + path)
+    expect(request.headers()['x-csrf-token'] === csrf).toBe(true)
+    if (method === 'POST') {
+      const body: unknown = request.postDataJSON()
+      const expected = { login_name: account.login_name, password, remember_me: true }
+      expect(isDeepStrictEqual(body, expected), '请求只发送登录名、密码和保持登录选项').toBe(true)
+      expect(Boolean(request.headers()['idempotency-key'])).toBe(register)
+      signedIn = true
+      return route.fulfill({
+        status: 201,
+        headers: {
+          ...headers,
+          Location: '/api/v1/sessions/current',
+          'Set-Cookie': `__Host-sf_session=${cookie}; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000`,
+        },
+        json: { ...meta, ...session },
+      })
+    }
+    signedIn = false
+    return route.fulfill({
+      status: 204,
+      headers: {
+        ...headers,
+        'Set-Cookie': '__Host-sf_session=; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=0',
+      },
+    })
+  })
+  return { writes, password, secrets: [password, cookie, csrf] }
+}
+
+for (const register of [true, false]) {
+  const action = register ? '注册' : '登录'
+  const logout = register ? '退出当前设备' : '退出所有设备'
+  test(`${action}后返回原地址，刷新恢复身份并${logout}`, async ({ page, baseURL }) => {
+    const { writes, password, secrets } = await mockSession(page, register)
+    const path = register ? '/?kind=论文&q=图谱#results' : '/researcher/claims?tab=open#progress'
+    const target = new URL(path, baseURL ?? 'http://127.0.0.1:5173').href
+    await page.goto(target)
+    if (register) {
+      await page.getByRole('link', { name: '登录', exact: true }).click()
+      await page.getByRole('link', { name: '注册', exact: true }).click()
+    }
+    await page.getByLabel('登录名', { exact: true }).fill(account.login_name)
+    await page.getByLabel('密码', { exact: true }).fill(password)
+    if (register) await page.getByLabel('确认密码', { exact: true }).fill(password)
+    await page.getByRole('checkbox', { name: '保持登录 30 天' }).check()
+    await page.getByRole('button', { name: action, exact: true }).click()
+    await expect(page).toHaveURL(target)
+    const menu = page.getByRole('button', { name: account.login_name })
+    await expect(menu).toBeVisible()
+    const persisted = await page.evaluate((values) => {
+      const storage = JSON.stringify([localStorage, sessionStorage, history.state])
+      return values.some((value) => storage.includes(value))
+    }, secrets)
+    expect(persisted).toBe(false)
+    const restored = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/v1/sessions/current') && response.status() === 200,
+    )
+    await page.reload()
+    await restored
+    await expect(page).toHaveURL(target)
+    await menu.click()
+    await page.getByRole('button', { name: logout }).click()
+    await expect(menu).toHaveCount(0)
+    await expect
+      .poll(() => writes)
+      .toEqual([
+        register ? 'POST /api/v1/registrations' : 'POST /api/v1/sessions',
+        register ? 'DELETE /api/v1/sessions/current' : 'DELETE /api/v1/sessions',
+      ])
+  })
+}

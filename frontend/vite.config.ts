@@ -9,6 +9,14 @@ export default defineConfig((env) => ({
   plugins: [react(), tailwindcss(), apiResponses()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   server: devServer(env),
+  // 会话恢复会在首屏加载请求客户端，单独缓存由 OpenAPI 生成的校验代码。
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: { groups: [{ name: 'api-responses', test: /virtual:api-responses/ }] },
+      },
+    },
+  },
   preview: { host: '127.0.0.1', port: 5174 },
   test: {
     environment: 'jsdom',

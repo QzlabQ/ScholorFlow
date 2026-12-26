@@ -1,0 +1,143 @@
+import { QueryClient } from '@tanstack/react-query'
+import { ApiError, type ClientOptions, type createApiClient } from '@/api/client'
+import type { components } from '@/api/generated/schema'
+
+type Session = components['schemas']['Session']
+type Credentials = components['schemas']['Credentials']
+export type Account = Session['account']
+export type Mode = 'login' | 'register'
+export type ClientFactory = (options: ClientOptions) => ReturnType<typeof createApiClient>
+
+type Identity = { session: Session | null; expired: boolean }
+const key = ['session'] as const
+
+// 同一账号重新登录或权限变化后，旧请求、表单与查询结果也不能沿用。
+export function scope(session: Session | null) {
+  if (!session) return undefined
+  const { account_id, roles, managed_portal_id } = session.account
+  return [account_id, ...roles, managed_portal_id, session.expires_at].join(':')
+}
+
+export function createSession(makeClient: ClientFactory) {
+  const cache = new QueryClient()
+  const current = () => cache.getQueryData<Identity>(key)
+  let writing = false
+
+  function identity(session: Session | null, expired = false): Identity {
+    if (scope(current()?.session ?? null) !== scope(session)) {
+      cache.removeQueries({
+        predicate: (query) => query.queryKey.length !== 1 || query.queryKey[0] !== key[0],
+      })
+      cache.getMutationCache().clear()
+    }
+    return { session, expired }
+  }
+
+  function commit(session: Session | null, expired = false) {
+    void cache.cancelQueries({ queryKey: key })
+    cache.setQueryData(key, identity(session, expired))
+  }
+
+  function expire() {
+    if (current()?.session) commit(null, true)
+  }
+
+  function recheck() {
+    if (!writing)
+      void cache.refetchQueries({ queryKey: key, exact: true }, { cancelRefetch: false })
+  }
+
+  const api = makeClient({
+    readSession: () => scope(current()?.session ?? null),
+    onSessionExpired: expire,
+  })
+
+  async function restore(signal: AbortSignal) {
+    try {
+      const { data } = await api.get('/sessions/current', { signal })
+      return Date.parse(data.expires_at) > Date.now() ? identity(data) : identity(null, true)
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        return identity(null, current()?.expired)
+      }
+      throw error
+    }
+  }
+
+  async function authenticate(mode: Mode, body: Credentials) {
+    const path = mode === 'login' ? '/sessions' : '/registrations'
+    const submission = api.prepare('post', path, { body })
+    try {
+      const { data } = await submission.send()
+      if (!(Date.parse(data.expires_at) > Date.now())) {
+        throw new ApiError(401, 'UNAUTHENTICATED', data.request_id)
+      }
+      commit(data)
+    } catch (error) {
+      // 注册响应可能在 Cookie 写入后丢失。只查询会话，不重发含密码的请求。
+      if (
+        mode !== 'register' ||
+        !submission.sent ||
+        !(error instanceof ApiError) ||
+        (error.code !== 'NETWORK_ERROR' && ![201, 502, 504].includes(error.status))
+      )
+        throw error
+      const { data } = await api.get('/sessions/current').catch((check: unknown) => {
+        throw new ApiError(
+          error.status,
+          error.code,
+          error.requestId,
+          check instanceof ApiError && check.status === 401
+            ? '注册结果未确认，请用原登录名和密码登录，避免重复注册。'
+            : '暂时无法确认注册结果，请刷新页面核实登录状态，避免重复注册。',
+        )
+      })
+      if (
+        !(Date.parse(data.expires_at) > Date.now()) ||
+        data.account.login_name.toLowerCase() !== body.login_name.trim().toLowerCase()
+      ) {
+        throw new ApiError(
+          error.status,
+          error.code,
+          error.requestId,
+          '当前会话与本次注册不符，请核对登录账号，避免重复注册。',
+        )
+      }
+      commit(data)
+    }
+  }
+
+  async function logout(all: boolean) {
+    await api.prepare('delete', all ? '/sessions' : '/sessions/current', {}).send()
+    commit(null)
+  }
+
+  // 窗口切换后 Cookie 可能已经属于其他账号，不能为发起写入而取消正在进行的身份核实。
+  async function change(action: () => Promise<void>) {
+    if (writing) throw new Error('正在切换会话')
+    if (cache.isFetching({ queryKey: key, exact: true })) throw new Error('正在核实登录状态')
+    writing = true
+    try {
+      await action()
+    } finally {
+      writing = false
+    }
+  }
+
+  return {
+    cache,
+    api,
+    expire,
+    recheck,
+    query: {
+      queryKey: key,
+      queryFn: ({ signal }: { signal: AbortSignal }) => restore(signal),
+      retry: false,
+      networkMode: 'always' as const,
+      refetchOnWindowFocus: () => !writing,
+      refetchOnReconnect: () => !writing,
+    },
+    authenticate: (mode: Mode, body: Credentials) => change(() => authenticate(mode, body)),
+    logout: (all: boolean) => change(() => logout(all)),
+  }
+}

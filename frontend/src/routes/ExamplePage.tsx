@@ -112,6 +112,7 @@ export function ExamplePage() {
             <div className="flex items-center justify-between px-6 py-4">
               <h2 className="text-base font-bold" aria-live="polite">
                 共找到 <span className="text-primary">{results.length}</span> 项成果
+                <span className="ml-3 text-xs font-normal text-muted">示例数据</span>
               </h2>
               {query || kind ? (
                 <Link className="text-primary hover:underline" to="/">

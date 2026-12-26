@@ -1,24 +1,78 @@
-import { Link, useLocation } from 'react-router'
+import { createPath, Link, useLocation } from 'react-router'
 import type { ReactNode } from 'react'
+import { AccountMenu, useSession } from '@/features/auth'
 
-export function PublicLayout({ children }: { children: ReactNode }) {
+function HeaderActions() {
+  const { account, expired, loading, error, retry } = useSession()
+  const from = createPath(useLocation())
+  if (loading)
+    return (
+      <span role="status" className="text-muted">
+        正在确认登录状态
+      </span>
+    )
+  if (error)
+    return (
+      <div role="alert" className="flex items-center gap-3 text-muted">
+        <span>暂时无法确认登录状态</span>
+        <button className="text-primary hover:underline" onClick={retry}>
+          重试
+        </button>
+      </div>
+    )
+  return (
+    <>
+      {account ? (
+        <AccountMenu />
+      ) : (
+        <>
+          {expired && (
+            <span role="status" className="text-warning">
+              登录已过期
+            </span>
+          )}
+          <Link className="hover:text-primary" to="/login" state={{ from }}>
+            登录
+          </Link>
+          <Link className="hover:text-primary" to="/register" state={{ from }}>
+            注册
+          </Link>
+        </>
+      )}
+      <Link
+        to="/workspace"
+        className="rounded-md bg-[#111] px-4 py-2 font-medium text-white hover:bg-[#27272a]"
+      >
+        工作区
+      </Link>
+    </>
+  )
+}
+
+export function PublicLayout({
+  children,
+  authPage = false,
+}: {
+  children: ReactNode
+  authPage?: boolean
+}) {
   const location = useLocation()
   const onSearchPage = location.pathname === '/'
 
   return (
     <>
-      <header className="border-b border-line bg-surface">
-        <div className="shell flex h-[var(--header-h)] items-center gap-12">
+      <header className="border-b border-[#eaeaea] bg-surface text-[#111]">
+        <div className="shell flex h-[57px] items-center gap-10">
           <Link
             aria-label="ScholarFlow 首页"
-            className="flex items-center gap-2 text-[22px] font-bold tracking-tight text-ink"
+            className="flex items-center gap-2 text-[17px] font-bold tracking-tight"
             to="/"
           >
-            <svg aria-hidden="true" width="36" height="36" viewBox="0 0 36 36" fill="none">
-              <path d="M2 9 18 2 34 9 18 16Z" fill="#2358d8" />
+            <svg aria-hidden="true" width="28" height="28" viewBox="0 0 36 36" fill="none">
+              <path d="M2 9 18 2 34 9 18 16Z" fill="currentColor" />
               <path
                 d="M2 15 18 22 34 15M2 22 18 29 34 22"
-                stroke="#2358d8"
+                stroke="currentColor"
                 strokeWidth="4"
                 strokeLinejoin="round"
               />
@@ -34,18 +88,11 @@ export function PublicLayout({ children }: { children: ReactNode }) {
               成果检索
             </Link>
           </nav>
-          <nav aria-label="示例工作区" className="ml-auto flex items-center gap-5">
-            <span className="text-xs text-muted">示例数据</span>
-            <Link to="/researcher" className="font-semibold text-ink hover:text-primary">
-              个人工作区预览
-            </Link>
-            <Link
-              to="/admin"
-              className="rounded-(--radius-sm) border border-line px-4 py-2 font-semibold text-primary hover:bg-(--primary-soft)"
-            >
-              管理工作区预览
-            </Link>
-          </nav>
+          {!authPage && (
+            <nav aria-label="账号与工作区" className="ml-auto flex items-center gap-5">
+              <HeaderActions />
+            </nav>
+          )}
         </div>
       </header>
       {children}

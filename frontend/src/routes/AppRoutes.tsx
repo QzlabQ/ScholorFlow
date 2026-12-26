@@ -1,23 +1,74 @@
-import { Link, Route, Routes } from 'react-router'
+import { createPath, Link, Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
+import { createAppClient } from '@/app/api'
+import { ErrorState, LoadingState } from '@/components/ui'
+import { AuthPage, SessionProvider, useSession } from '@/features/auth'
+import { PublicLayout } from '@/layouts/PublicLayout'
 import { ApiPreview } from './ApiPreview'
 import { ExamplePage } from './ExamplePage'
-import { workspacePages } from './workspacePages'
+import { canVisit, workspacePages, type WorkspacePage } from './workspacePages'
 import { WorkspacePreview } from './WorkspacePreview'
+
+function Workspace({ page }: { page?: WorkspacePage }) {
+  const location = useLocation()
+  const { loading, error, retry, account } = useSession()
+  if (loading) return <LoadingState label="正在确认登录状态" />
+  if (error)
+    return (
+      <PublicLayout authPage>
+        <main className="mx-auto max-w-md py-16">
+          <ErrorState message={error} onRetry={retry} />
+        </main>
+      </PublicLayout>
+    )
+  if (!account) return <Navigate replace to="/login" state={{ from: createPath(location) }} />
+  if (!page) {
+    const staff = account.roles.some((role) => role !== 'researcher')
+    return <Navigate replace to={staff ? '/admin' : '/researcher'} />
+  }
+  if (!canVisit(page, account)) {
+    return (
+      <PublicLayout>
+        <main className="shell py-16">
+          <h1 className="mb-4 text-xl font-bold">当前账号无权访问此页面</h1>
+          <Link to="/workspace" className="text-primary hover:underline">
+            进入我的工作区
+          </Link>
+        </main>
+      </PublicLayout>
+    )
+  }
+  return <WorkspacePreview key={page.to} page={page} />
+}
 
 export function AppRoutes() {
   return (
     <Routes>
-      <Route path="/" element={<ExamplePage />} />
+      <Route
+        element={
+          <SessionProvider createClient={createAppClient}>
+            <Outlet />
+          </SessionProvider>
+        }
+      >
+        <Route path="/" element={<ExamplePage />} />
+        <Route
+          element={
+            <PublicLayout authPage>
+              <Outlet />
+            </PublicLayout>
+          }
+        >
+          <Route path="/login" element={<AuthPage mode="login" />} />
+          <Route path="/register" element={<AuthPage mode="register" />} />
+        </Route>
+        <Route path="/workspace" element={<Workspace />} />
+        {workspacePages.map((page) => (
+          <Route key={page.to} path={page.to} element={<Workspace page={page} />} />
+        ))}
+      </Route>
       {import.meta.env.DEV && import.meta.env.VITE_API_MOCK && (
         <Route path="/dev/api" element={<ApiPreview />} />
       )}
-      {workspacePages.map((page) => (
-        <Route
-          key={page.to}
-          path={page.to}
-          element={<WorkspacePreview key={page.to} page={page} />}
-        />
-      ))}
       <Route
         path="*"
         element={

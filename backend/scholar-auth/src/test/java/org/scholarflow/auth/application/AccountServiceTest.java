@@ -50,7 +50,7 @@ class AccountServiceTest {
                 .isInstanceOf(IllegalArgumentException.class);
         service.createResearcher("alice", "😀".repeat(128));
         verify(passwords).encode("😀".repeat(128));
-        verify(store).insertResearcher(any(), eq("alice"), anyString(), eq("dummy-hash"));
+        verify(store).insertResearcher(any(), eq("alice"), anyString(), eq("dummy-hash"), any());
     }
 
     @Test

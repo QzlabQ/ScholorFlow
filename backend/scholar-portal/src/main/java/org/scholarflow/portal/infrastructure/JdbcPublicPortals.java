@@ -2,8 +2,10 @@ package org.scholarflow.portal.infrastructure;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.text.Normalizer;
 import java.time.Instant;
 import java.util.*;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.scholarflow.portal.api.PublicPortals;
 import org.springframework.jdbc.core.RowMapper;
@@ -28,7 +30,8 @@ class JdbcPublicPortals implements PublicPortals {
         AND (
           r.source_url ~ '^https://openalex[.]org/W[0-9]{1,10}$'
           OR r.source_url ~ '^https://api[.]openalex[.]org/works/(W[0-9]{1,10}|https://doi[.]org/%3$s)(%2$s)?$'
-          OR r.source_url ~ '^https://(api[.]crossref[.]org/works/|doi[.]org/)%3$s$'
+          OR r.source_url ~ '^https://api[.]crossref[.]org/works/%3$s$'
+          OR r.source_url ~* '^https?://(dx[.])?doi[.]org/%3$s$'
           OR (split_part(r.source_url,'?',1) !~ '%1$s'
             AND r.source_url ~ '^https?://[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?(/[a-zA-Z0-9_./~():+,-]*)?([?]id=[a-zA-Z]?[0-9]{1,10})?$')
         )
@@ -67,10 +70,23 @@ class JdbcPublicPortals implements PublicPortals {
         this.jdbc = jdbc;
     }
 
+    // 查询条件控制资格和计数。输出时再检查展示文字，不把 DOI、ORCID 等结构化标识当作电话。
+    private static final Pattern CONTACT_TEXT = Pattern.compile("@|[0-9](?:[\\s.()/_-]*[0-9]){6}");
+
+    private static boolean containsContact(String value) {
+        return value != null
+                && CONTACT_TEXT.matcher(Normalizer.normalize(value, Normalizer.Form.NFKC)).find();
+    }
+
+    private static String display(String text, String fallback) {
+        return containsContact(text) ? fallback : text;
+    }
+
     // 可选标签逐项校验，保留原有顺序。按 Unicode 码点计算 OpenAPI 的长度上限。
     private static List<String> labels(ResultSet rs, String column) throws SQLException {
         return Arrays.stream((String[]) rs.getArray(column).getArray())
                 .filter(Objects::nonNull)
+                .filter(value -> !containsContact(value))
                 .filter(value -> !value.isEmpty() && value.codePointCount(0, value.length()) <= 200)
                 .toList();
     }
@@ -83,7 +99,7 @@ class JdbcPublicPortals implements PublicPortals {
     }
 
     private static NamedItem named(ResultSet rs) throws SQLException {
-        return new NamedItem(rs.getObject("id", UUID.class), rs.getString("name"));
+        return new NamedItem(rs.getObject("id", UUID.class), display(rs.getString("name"), "已隐藏"));
     }
 
     private List<Source> profileSources(UUID id) {
@@ -136,7 +152,7 @@ class JdbcPublicPortals implements PublicPortals {
                                             id,
                                             rs.getString("name"),
                                             rs.getString("orcid"),
-                                            rs.getString("area"),
+                                            display(rs.getString("area"), null),
                                             affiliations,
                                             sources,
                                             rs.getLong("scholar_version"),
@@ -152,7 +168,7 @@ class JdbcPublicPortals implements PublicPortals {
                                     scholar,
                                     rs.getBoolean("claimed"),
                                     rs.getLong("version"),
-                                    text.isBlank() ? null : text,
+                                    text.isBlank() ? null : display(text, null),
                                     count,
                                     updated);
                         })
@@ -224,19 +240,18 @@ class JdbcPublicPortals implements PublicPortals {
         return grouped(
                 """
                 SELECT c.achievement_id parent_id,
-                       CASE WHEN normalize(c.raw_name, NFKC) ~ '%s' THEN '署名已隐藏' ELSE c.raw_name END AS raw_name,
-                       c.position_no,ARRAY(SELECT unnest(c.roles)) AS roles,c.id,
+                       c.raw_name,c.position_no,ARRAY(SELECT unnest(c.roles)) AS roles,c.id,
                        s.id scholar_id,p.id portal_id
                 FROM contribution c LEFT JOIN scholar s ON s.id=c.scholar_id AND c.confirmed AND s.is_public
                 LEFT JOIN scholar_portal p ON p.scholar_id=s.id AND EXISTS (
                     SELECT 1 %s AND ps.scholar_id=p.scholar_id)
                 WHERE c.achievement_id IN (:ids) ORDER BY c.position_no NULLS LAST,c.id
                 """
-                        .formatted(CONTACT, PROFILE_SOURCES),
+                        .formatted(PROFILE_SOURCES),
                 ids,
                 (rs, n) ->
                         new Byline(
-                                rs.getString("raw_name"),
+                                display(rs.getString("raw_name"), "署名已隐藏"),
                                 rs.getObject("position_no", Integer.class),
                                 labels(rs, "roles"),
                                 rs.getObject("scholar_id", UUID.class),
@@ -305,7 +320,7 @@ class JdbcPublicPortals implements PublicPortals {
                                     "achievement",
                                     id,
                                     rs.getString("type"),
-                                    rs.getString("title"),
+                                    display(rs.getString("title"), "已隐藏"),
                                     rs.getObject("year", Integer.class),
                                     authors.get(id),
                                     institutions.getOrDefault(id, List.of()),

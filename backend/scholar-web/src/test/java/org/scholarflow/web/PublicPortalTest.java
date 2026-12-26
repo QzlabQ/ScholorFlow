@@ -474,11 +474,21 @@ class PublicPortalTest {
                         + "?select=id,doi,title,publication_year,publication_date";
         publishFrom(source(openAlex), "paper", 2024, p);
         publishFrom(source("https://api.crossref.org/works/" + doi), "paper", 2024, p);
-        publishFrom(source("https://doi.org/" + doi), "paper", 2024, p);
+        var resolvers =
+                java.util.List.of(
+                        "https://doi.org/",
+                        "http://doi.org/",
+                        "https://dx.doi.org/",
+                        "http://dx.doi.org/");
+        for (String resolver : resolvers) {
+            publishFrom(source(resolver + doi), "paper", 2024, p);
+        }
 
         for (String unsafe :
                 new String[] {
                     openAlex + "&token=private",
+                    "http://dx.doi.org/" + doi + "?token=private",
+                    "https://dx.doi.org.example.invalid/" + doi,
                     "https://example.invalid/10.1038/1234-5678",
                     "https://doi.org/" + doi + "/12345678",
                     "https://api.crossref.org/works/" + doi + "?contact=12345678"
@@ -487,9 +497,12 @@ class PublicPortalTest {
         }
 
         var profile = get(p.toString(), 200);
-        assertThat(profile.path("visible_count").asLong()).isEqualTo(3);
+        assertThat(profile.path("visible_count").asLong()).isEqualTo(6);
         var page = get(p + "/achievements", 200);
-        assertThat(page.path("total").asLong()).isEqualTo(3);
+        assertThat(page.path("total").asLong()).isEqualTo(6);
+        for (String resolver : resolvers) {
+            assertThat(page.toString()).contains(resolver + doi);
+        }
         assertThat(page.toString())
                 .contains(
                         openAlex, "https://api.crossref.org/works/" + doi, "https://doi.org/" + doi)
@@ -580,6 +593,74 @@ class PublicPortalTest {
         var page = get(works, 200);
         assertThat(page.at(link).isMissingNode()).isTrue();
         assertThat(page.at("/items/0/authors/1/raw_name").asString()).isEqualTo("Chen");
+    }
+
+    @Test
+    void protectsFreeTextEvenWhenPortalFieldsAreEnabled() throws Exception {
+        var p = portal("Li");
+        var work = publish("paper", 2025, p);
+        jdbc.sql(
+                        "UPDATE scholar_portal SET display_text='mail li@example.invalid', field_policy=jsonb_build_object('show_research_area',true) WHERE id=?")
+                .param(p)
+                .update();
+        jdbc.sql(
+                        "UPDATE scholar SET research_area='电话 １２３４-５６７８' WHERE id=(SELECT scholar_id FROM scholar_portal WHERE id=?)")
+                .param(p)
+                .update();
+        var org =
+                jdbc.sql(
+                                "INSERT INTO institution(name,is_public) VALUES ('联系 13800138000',true) RETURNING id")
+                        .query(UUID.class)
+                        .single();
+        jdbc.sql("INSERT INTO achievement_institution VALUES (?,?)").params(work, org).update();
+        var profile = get(p.toString(), 200);
+        assertThat(profile.path("display_text").isMissingNode()).isTrue();
+        assertThat(profile.at("/scholar/research_area").isMissingNode()).isTrue();
+        var page = get(p + "/achievements", 200);
+        assertThat(page.at("/items/0/institutions/0/name").asString()).isEqualTo("已隐藏");
+        assertThat(page.path("total").asLong()).isOne();
+    }
+
+    @Test
+    void filtersContactsFromIndividualRolesAndFlagsWithoutDroppingSafeLabels() throws Exception {
+        var p = portal("Li");
+        var work = publish("paper", 2025, p);
+        tx.executeWithoutResult(
+                status -> {
+                    identity();
+                    jdbc.sql(
+                                    """
+                UPDATE contribution SET raw_name='Li 13800138000',
+                  roles=ARRAY[['first','li@example.invalid','138 0013 8000'],
+                              ['联系 １２３４-５６７８','li＠example.invalid','last']]
+                WHERE achievement_id=?
+                """)
+                            .param(work)
+                            .update();
+                    jdbc.sql(
+                                    """
+                UPDATE achievement SET quality_flags=ARRAY['ok','li@example.invalid','12345678'],
+                record_version=record_version+1 WHERE id=?
+                """)
+                            .param(work)
+                            .update();
+                });
+        var page = get(p + "/achievements", 200);
+        assertThat(page.path("total").asLong()).isOne();
+        var author = page.at("/items/0/authors/0");
+        assertThat(author.path("raw_name").asString()).isEqualTo("署名已隐藏");
+        assertThat(author.path("roles").size()).isEqualTo(2);
+        assertThat(author.at("/roles/0").asString()).isEqualTo("first");
+        assertThat(author.at("/roles/1").asString()).isEqualTo("last");
+        assertThat(page.at("/items/0/quality_flags").size()).isOne();
+        assertThat(page.at("/items/0/quality_flags/0").asString()).isEqualTo("ok");
+        assertThat(page.toString())
+                .doesNotContain(
+                        "li@example.invalid",
+                        "li＠example.invalid",
+                        "13800138000",
+                        "１２３４",
+                        "12345678");
     }
 
     @Test

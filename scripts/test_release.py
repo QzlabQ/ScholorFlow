@@ -156,11 +156,14 @@ class ReleaseTests(unittest.TestCase):
             root = Path(temp)
             package = root / "release"
             make_release(package)
+            make_release(root / "opt/scholarflow/releases" / ("a" * 40), commit="a" * 40)
             state = root / "etc/scholarflow"
             state.mkdir(parents=True)
             (state / "web.env").write_text("SF_IMAGE_TAG=" + "a" * 40 + "\n")
             args = type("Args", (), {"release": package})()
             with patch.object(release, "STATE_ROOT", state), \
+                 patch.object(release, "RELEASE_ROOT", root / "opt/scholarflow/releases"), \
+                 patch.object(release, "verify_host_images"), \
                  patch.object(release, "host_migrate", side_effect=release.ReleaseError("migration failed")), \
                  patch.object(release, "docker_compose") as compose:
                 with self.assertRaisesRegex(release.ReleaseError, "migration failed"):
@@ -606,7 +609,7 @@ class ReleaseTests(unittest.TestCase):
                 with self.assertRaisesRegex(release.ReleaseError, "兼容"):
                     release.validate_manifest(folder)
 
-    def test_auto_recovery_rejects_tampered_previous_bundle_without_starting_it(self):
+    def test_deploy_rejects_tampered_previous_bundle_before_migrate_or_env_change(self):
         old, new = "a" * 40, "b" * 40
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -617,23 +620,94 @@ class ReleaseTests(unittest.TestCase):
             put(root / "web.env", f"SF_IMAGE_TAG={old}\n".encode())
             put(root / "active-web-sha", f"{old}\n".encode())
             put(root / "current-web", str(releases / old).encode())
+            with patch.object(release, "STATE_ROOT", root), \
+                 patch.object(release, "INSTALL_ROOT", root), \
+                 patch.object(release, "RELEASE_ROOT", releases), \
+                 patch.object(release, "verify_host_images") as verify_images, \
+                 patch.object(release, "host_migrate") as migrate, \
+                 patch.object(release, "docker_compose") as compose:
+                with self.assertRaisesRegex(release.ReleaseError, "摘要不符"):
+                    release.host_deploy(SimpleNamespace(release=releases / new), "web")
+                verify_images.assert_not_called()
+                migrate.assert_not_called()
+                compose.assert_not_called()
+            self.assertEqual((root / "web.env").read_text().strip(), f"SF_IMAGE_TAG={old}")
+            self.assertEqual((root / "active-web-sha").read_text().strip(), old)
+
+    def test_host_version_rejects_tampered_installed_release(self):
+        old = "a" * 40
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            releases = root / "releases"
+            make_release(releases / old, commit=old)
+            (releases / old / "deploy/web/compose.yaml").write_text("tampered")
+            put(root / "web.env", f"SF_IMAGE_TAG={old}\n".encode())
+            put(root / "active-web-sha", f"{old}\n".encode())
+            with patch.object(release, "STATE_ROOT", root), \
+                 patch.object(release, "INSTALL_ROOT", root), \
+                 patch.object(release, "RELEASE_ROOT", releases), \
+                 patch.object(Path, "is_symlink", return_value=True), \
+                 patch.object(Path, "resolve", return_value=releases / old), \
+                 patch.object(release, "verify_host_images") as verify_images:
+                self.assertEqual(release.main(["host-version-web", "--release", str(releases / old)]), 2)
+                verify_images.assert_not_called()
+
+    def test_auto_recovery_rejects_tampered_previous_bundle_without_starting_it(self):
+        old, new = "a" * 40, "b" * 40
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            releases = root / "releases"
+            make_release(releases / old, commit=old)
+            make_release(releases / new, commit=new)
+            put(root / "web.env", f"SF_IMAGE_TAG={old}\n".encode())
+            put(root / "active-web-sha", f"{old}\n".encode())
+            put(root / "current-web", str(releases / old).encode())
             actions = []
 
             def fail_new_health(role, tag, action):
                 actions.append((role, tag, action[0]))
                 if tag == new and action[0] == "up":
+                    # Simulate corruption occurring after pre-check and before auto-recovery.
+                    (releases / old / "deploy/web/compose.yaml").write_text("tampered")
                     raise release.ReleaseError("simulated health failure")
 
             with patch.object(release, "STATE_ROOT", root), \
                  patch.object(release, "INSTALL_ROOT", root), \
                  patch.object(release, "RELEASE_ROOT", releases), \
-                 patch.object(release, "verify_host_images") as verify_images, \
+                 patch.object(release, "verify_host_images"), \
                  patch.object(release, "host_migrate"), \
                  patch.object(release, "docker_compose", side_effect=fail_new_health):
                 with self.assertRaisesRegex(release.ReleaseError, "未能确认旧版恢复状态"):
                     release.host_deploy(SimpleNamespace(release=releases / new), "web")
-                verify_images.assert_not_called()
             self.assertFalse(any(tag == old for _, tag, _ in actions))
+
+    def test_unpack_interrupted_by_disk_full_cleans_staging_and_retries_cleanly(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "source"
+            archive = root / "release.tar.gz"
+            target = root / "releases" / ("b" * 40)
+            make_release(source)
+            with tarfile.open(archive, "w:gz") as package:
+                for path in sorted(source.rglob("*")):
+                    package.add(path, arcname=path.relative_to(source).as_posix(), recursive=False)
+            real_extract = release.safe_extract
+
+            def partial_extract(bundle_path, staging_dir):
+                if staging_dir.parent == target.parent:
+                    put(staging_dir / "release.json", (source / "release.json").read_bytes())
+                    raise OSError("No space left on device")
+                return real_extract(bundle_path, staging_dir)
+
+            with patch.object(release, "safe_extract", side_effect=partial_extract):
+                with self.assertRaisesRegex(release.ReleaseError, "解压或切换正式目录失败"):
+                    release.unpack_bundle(archive, target)
+            self.assertFalse(target.exists())
+            self.assertEqual(list((root / "releases").iterdir()), [])
+            with patch.object(release, "safe_extract", side_effect=real_extract):
+                release.unpack_bundle(archive, target)
+            self.assertTrue((target / "release.json").is_file())
+            self.assertEqual(release.validate_manifest(target)["commit"], "b" * 40)
 
     def test_quick_check_rejects_mismatched_report_run_id(self):
         tag = "b" * 40

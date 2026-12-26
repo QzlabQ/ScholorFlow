@@ -336,7 +336,7 @@ def stage(host: str, archive: Path, commit: str) -> str:
         raise ReleaseError(f"无法传送发布包到 {host}") from error
     release_dir = f"{RELEASE_ROOT.as_posix()}/{commit}"
     command = (
-        f"sudo -n mkdir -p {shlex.quote(release_dir)} && "
+        f"sudo -n mkdir -p {shlex.quote(RELEASE_ROOT.as_posix())} && "
         f"sudo -n python3 /tmp/scholarflow-release.py unpack --bundle {shlex.quote(path)} --target {shlex.quote(release_dir)} && "
         f"sudo -n python3 {shlex.quote(release_dir + '/scripts/release.py')} "
         f"host-verify --release {shlex.quote(release_dir)} && "
@@ -623,15 +623,46 @@ def validate_release_target(tag: str) -> tuple[Path, dict[str, Any]]:
     return target, target_manifest
 
 
+def unpack_bundle(bundle: Path, target: Path) -> None:
+    incoming = verify_archive(bundle)
+    if target.exists():
+        if any(target.iterdir()):
+            if (target / "release.json").exists():
+                if validate_manifest(target) != incoming:
+                    raise ReleaseError("同一提交已存在不同的发布包，拒绝覆盖")
+                return
+            raise ReleaseError("目标发布目录已存在不完整或未知内容，请清理后重试")
+        target.rmdir()
+    staging: Path | None = None
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.unpack-", dir=target.parent))
+        staging.chmod(0o755)
+        safe_extract(bundle, staging)
+        extracted = validate_manifest(staging)
+        if extracted != incoming:
+            raise ReleaseError("解压后的发布包与原校验清单不一致")
+        staging.rename(target)
+        staging = None
+    except OSError as error:
+        raise ReleaseError("发布包解压或切换正式目录失败，请确认磁盘空间和权限后重试") from error
+    finally:
+        if staging is not None:
+            shutil.rmtree(staging, ignore_errors=True)
+
+
 def host_deploy(args: argparse.Namespace, role: str) -> None:
     manifest = validate_manifest(args.release)
     commit = manifest["commit"]
     active = STATE_ROOT / f"active-{role}-sha"
     previous_file = STATE_ROOT / f"previous-{role}-tag"
     current = INSTALL_ROOT / f"current-{role}"
+    env_file = STATE_ROOT / f"{role}.env"
+    prior_tag = env_tag(env_file)
+    if prior_tag:
+        validate_release_target(prior_tag)
     if role == "web":
         host_migrate(args.release, manifest)
-    env_file = STATE_ROOT / f"{role}.env"
     previous_snapshot = snapshot_file(previous_file)
     active_snapshot = snapshot_file(active)
     current_snapshot = snapshot_link(current)
@@ -930,12 +961,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "package":
             pack(args)
         elif args.command == "unpack":
-            if (args.target / "release.json").exists():
-                if validate_manifest(args.target) != verify_archive(args.bundle):
-                    raise ReleaseError("同一提交已存在不同的发布包，拒绝覆盖")
-            else:
-                safe_extract(args.bundle, args.target)
-                validate_manifest(args.target)
+            unpack_bundle(args.bundle, args.target)
         elif args.command == "deploy":
             deploy(args)
         elif args.command == "quick-check":
@@ -959,7 +985,10 @@ def main(argv: list[str] | None = None) -> int:
             if "worker" in result.stdout.splitlines():
                 docker_compose("worker", "unused", ["stop", "--timeout", "90", "worker"])
         elif args.command.startswith("host-version-"):
-            print(installed_version(args.command.removeprefix("host-version-")))
+            tag = installed_version(args.command.removeprefix("host-version-"))
+            if tag:
+                validate_release_target(tag)
+            print(tag)
         elif args.command.startswith("host-check-"):
             print(check_running(args.command.removeprefix("host-check-")))
         elif args.command.startswith("host-inspect-"):

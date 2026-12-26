@@ -18,6 +18,7 @@ import org.scholarflow.auth.api.AuthenticatedSession;
 import org.scholarflow.auth.api.Sessions;
 import org.scholarflow.common.api.Operator;
 import org.scholarflow.common.api.RequestContext;
+import org.scholarflow.search.api.SearchRequest;
 import org.scholarflow.web.infrastructure.SearchHealthIndicator;
 import org.scholarflow.web.security.CsrfTokens;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -132,7 +133,12 @@ final class ApiFilter extends OncePerRequestFilter {
                                 request.getAttribute(AuthenticatedSession.class.getName()));
         if (method.equals("GET")
                 && Set.of("/api/v1/search", "/api/v1/suggestions").contains(path)) {
-            SearchParameters.validate(request.getParameterMap(), path.endsWith("/suggestions"));
+            if (path.endsWith("/suggestions"))
+                SearchParameters.validate(request.getParameterMap(), true);
+            else
+                request.setAttribute(
+                        SearchRequest.class.getName(),
+                        SearchParameters.parse(request.getParameterMap()));
             if (!search.available()) throw new ApiFailure(SERVICE_UNAVAILABLE, "检索服务暂不可用");
         }
         if (!Set.of("POST", "PUT", "PATCH", "DELETE").contains(method)) return;

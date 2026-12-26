@@ -28,19 +28,16 @@ public record StatisticsQuery(
                     "dimensions must contain one or two distinct values");
         }
         domainMode = domainMode == null ? DomainMode.PRIMARY : domainMode;
-        if (yearFrom != null && (yearFrom < 1800 || yearFrom > 9999)) {
-            throw new IllegalArgumentException("yearFrom is outside the supported range");
-        }
-        if (yearTo != null && (yearTo < 1800 || yearTo > 9999)) {
-            throw new IllegalArgumentException("yearTo is outside the supported range");
-        }
-        if (yearFrom != null && yearTo != null && yearFrom > yearTo) {
-            throw new IllegalArgumentException("yearFrom cannot be later than yearTo");
-        }
-        types = types == null ? Set.of() : Set.copyOf(types);
-        domainIds = domainIds == null ? Set.of() : Set.copyOf(domainIds);
-        institutionIds = institutionIds == null ? Set.of() : Set.copyOf(institutionIds);
-        authorIds = authorIds == null ? Set.of() : Set.copyOf(authorIds);
+        var filters =
+                new WorkFilters(yearFrom, yearTo, types, domainIds, institutionIds, authorIds);
+        types = filters.types();
+        domainIds = filters.domainIds();
+        institutionIds = filters.institutionIds();
+        authorIds = filters.authorIds();
+    }
+
+    public WorkFilters filters() {
+        return new WorkFilters(yearFrom, yearTo, types, domainIds, institutionIds, authorIds);
     }
 
     public static StatisticsQuery of(Metric metric, List<Dimension> dimensions) {

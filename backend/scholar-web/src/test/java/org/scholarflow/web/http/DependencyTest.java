@@ -65,6 +65,17 @@ class DependencyTest {
             assertThat(unavailable.statusCode()).isEqualTo(503);
             assertThat(unavailable.body()).contains("检索服务暂不可用");
             context.getBean(HikariDataSource.class).close();
+            var withCookie =
+                    HttpRequest.newBuilder(URI.create(root + "/api/v1/sessions/current"))
+                            .header("Cookie", "__Host-sf_session=" + "a".repeat(43))
+                            .build();
+            var failed = client.send(withCookie, handler);
+            assertThat(failed.statusCode()).isEqualTo(503);
+            var problem = context.getBean(ObjectMapper.class).readTree(failed.body());
+            assertThat(problem.get("request_id").asString())
+                    .isEqualTo(failed.headers().firstValue("X-Request-Id").orElseThrow());
+            assertThat(problem.get("code").asString()).isEqualTo("SERVICE_UNAVAILABLE");
+            assertThat(failed.headers().firstValue("Cache-Control")).contains("no-store");
             var down = client.send(health, handler);
             assertThat(down.statusCode()).isEqualTo(503);
             assertThat(down.body()).contains("DOWN");

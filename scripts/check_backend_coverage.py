@@ -23,28 +23,38 @@ INFORMATIONAL = ("common", "processing", "web", "worker")
 
 
 def check_tests(module: Path) -> int:
-    """Require the existing JUnit suites even when Maven reports a skipped phase as success."""
+    """Match each test source to its Maven phase and fully qualified suite name."""
     target = module / "target"
     name = module.name.removeprefix("scholar-")
-    tests = [source.stem for source in (module / "src/test/java").rglob("*.java")]
-    required = {
-        "surefire": name in INFORMATIONAL or any(
-            test.endswith(("Test", "Tests", "TestCase")) for test in tests
-        ),
-        "failsafe": name == "web" or any(test.endswith(("IT", "ITCase")) for test in tests),
-    }
+    java = module / "src/test/java"
+    expected = {"surefire": set(), "failsafe": set()}
+    for source in java.rglob("*.java"):
+        suite_name = ".".join(source.relative_to(java).with_suffix("").parts)
+        if source.stem.endswith(("Test", "Tests", "TestCase")):
+            expected["surefire"].add(suite_name)
+        elif source.stem.endswith(("IT", "ITCase")):
+            expected["failsafe"].add(suite_name)
+
+    # Keep requiring established phases even if their entire source directory disappears.
+    required = {"surefire": name in INFORMATIONAL, "failsafe": name == "web"}
     count = 0
-    for runner in ("surefire", "failsafe"):
+    for runner, missing in expected.items():
         reports = sorted((target / f"{runner}-reports").glob("TEST-*.xml"))
-        if required[runner] and not reports:
-            raise ValueError(f"Missing {runner} reports in {module}")
         for path in reports:
             suite = ET.parse(path).getroot()
+            suite_name = suite.get("name")
+            if not suite_name or path.name != f"TEST-{suite_name}.xml":
+                raise ValueError(f"Mismatched {runner} suite name in {path}")
             if int(suite.attrib["tests"]) <= 0 or any(
                 int(suite.attrib[key]) for key in ("failures", "errors", "skipped")
             ):
                 raise ValueError(f"Missing, failed or skipped tests in {path}")
+            missing.discard(suite_name)
             count += int(suite.attrib["tests"])
+        if missing:
+            raise ValueError(f"Missing {runner} reports in {module.name}: {', '.join(sorted(missing))}")
+        if required[runner] and not reports:
+            raise ValueError(f"Missing {runner} reports in {module.name}")
     if count and not (target / "jacoco.exec").stat().st_size:
         raise ValueError(f"Empty JaCoCo execution data in {module}")
     return count

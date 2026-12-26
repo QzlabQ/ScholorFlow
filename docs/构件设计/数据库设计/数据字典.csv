@@ -92,6 +92,7 @@ source_record,来源原件版本,raw_ref,text,否,,,,OBS 原件桶中的版本�
 source_record,来源原件版本,digest,text,否,,,,规范化载荷的 SHA-256
 source_record,来源原件版本,published_on,date,是,,,,来源公布日期
 source_record,来源原件版本,verified_at,timestamp with time zone,是,,,,最近人工核实时间
+source_record,来源原件版本,match_input,jsonb,是,,,,清洗规则版本、来源编号范围与比对输入
 processing_entry,批次处理明细,batch_id,uuid,否,,是,processing_batch.id,处理批次
 processing_entry,批次处理明细,row_no,integer,否,,是,,批内顺序
 processing_entry,批次处理明细,source_id,uuid,否,,,processing_batch.source_id、source_record.source_id,任务登记来源
@@ -225,6 +226,7 @@ match_candidate,匹配候选,algorithm_version,text,否,,,,算法版本
 match_candidate,匹配候选,decision,text,否,'pending'::text,,,人工判断
 match_candidate,匹配候选,reviewer_id,uuid,是,,,user_account.id,复核人
 match_candidate,匹配候选,batch_id,uuid,是,,,processing_batch.id,所属批次
+match_candidate,匹配候选,evidence,jsonb,是,,,,候选生成时的两端版本、资料与比对依据
 audit_log,审计日志与业务操作记录,id,uuid,否,gen_random_uuid(),是,,独立事件编号
 audit_log,审计日志与业务操作记录,request_id,uuid,否,,,,请求编号
 audit_log,审计日志与业务操作记录,batch_id,uuid,是,,,processing_batch.id,涉及的批次
@@ -293,6 +295,7 @@ search_snapshot,有效期五分钟的检索记录,created_at,timestamp with time
 search_snapshot,有效期五分钟的检索记录,expires_at,timestamp with time zone,是,(((created_at AT TIME ZONE 'UTC'::text) + '00:05:00'::interval) AT TIME ZONE 'UTC'::text),,,失效时间
 cache_epoch,公开结果的缓存版本,namespace,text,否,,是,,分类或公开资料
 cache_epoch,公开结果的缓存版本,version,bigint,否,1,,,对应范围的当前版本
+cache_epoch,公开结果的缓存版本,updated_at,timestamp with time zone,否,clock_timestamp(),,,当前版本的更新时间
 access_session,登录会话,id,uuid,否,gen_random_uuid(),是,,内部会话编号
 access_session,登录会话,account_id,uuid,否,,,user_account.id,登录账号
 access_session,登录会话,token_digest,text,否,,,,不透明令牌的摘要

@@ -1,7 +1,10 @@
 package org.scholarflow.collection.infrastructure;
 
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+import org.scholarflow.collection.api.SourceRequests;
 import org.scholarflow.collection.api.TaskLeases;
 import org.scholarflow.common.api.AuditTrail;
 import org.scholarflow.common.api.Operator;
@@ -13,7 +16,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** 仅在短事务内调度。task_version_guard 同时维护版本和 task_attempt。 */
-public final class JdbcTaskLeases implements TaskLeases {
+public final class JdbcTaskLeases implements TaskLeases, SourceRequests {
     private static final String TASK =
             """
             SELECT t.id, t.source_id, t.lease_id, t.checkpoint, t.retry_count,
@@ -136,6 +139,71 @@ public final class JdbcTaskLeases implements TaskLeases {
     }
 
     @Override
+    public Decision beforeRequest(Lease lease) {
+        return transaction.execute(
+                status -> {
+                    Optional<Task> owned = locked(lease);
+                    if (owned.isEmpty() || !owned.get().usable()) return new Stop();
+                    Instant now = databaseNow();
+                    Integer interval =
+                            jdbc.sql("SELECT min_interval_ms FROM data_source WHERE id=?")
+                                    .param(lease.sourceId())
+                                    .query(Integer.class)
+                                    .single();
+                    Instant next =
+                            jdbc.sql(
+                                            """
+                    SELECT greatest(
+                        (SELECT max(created_at + (? * interval '1 millisecond'))
+                           FROM audit_log WHERE object_type='data_source' AND object_id=?
+                            AND action IN ('request_reserved','request_completed')),
+                        (SELECT max((after_ref->>'resume_at')::timestamptz)
+                           FROM audit_log WHERE object_type='data_source' AND object_id=?
+                            AND action='source_wait'))
+                    """)
+                                    .params(interval, lease.sourceId(), lease.sourceId())
+                                    .query(
+                                            (row, index) -> {
+                                                Timestamp value = row.getTimestamp(1);
+                                                return value == null ? null : value.toInstant();
+                                            })
+                                    .optional()
+                                    .orElse(null);
+                    if (next != null && next.isAfter(now)) return new WaitUntil(next);
+                    jdbc.sql(
+                                    """
+                    INSERT INTO audit_log(request_id,object_type,object_id,system_actor,
+                                          action,reason,after_ref,created_at)
+                    VALUES (?,'data_source',?,'collection-worker','request_reserved',
+                            'source_request',jsonb_build_object('sent_at',?::text),clock_timestamp())
+                    """)
+                            .params(UUID.randomUUID(), lease.sourceId(), now.toString())
+                            .update();
+                    return new Ready();
+                });
+    }
+
+    @Override
+    public void afterRequest(Lease lease) {
+        transaction.executeWithoutResult(
+                status -> {
+                    jdbc.sql("SELECT id FROM data_source WHERE id=? FOR UPDATE")
+                            .param(lease.sourceId())
+                            .query(UUID.class)
+                            .single();
+                    jdbc.sql(
+                                    """
+                    INSERT INTO audit_log(request_id,object_type,object_id,system_actor,
+                                          action,reason,created_at)
+                    VALUES (?,'data_source',?,'collection-worker','request_completed',
+                            'source_request',clock_timestamp())
+                    """)
+                            .params(UUID.randomUUID(), lease.sourceId())
+                            .update();
+                });
+    }
+
+    @Override
     public boolean lockForBatch(Lease lease, String startPosition) {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("Batch transaction required");
@@ -170,13 +238,52 @@ public final class JdbcTaskLeases implements TaskLeases {
 
     @Override
     public boolean fail(Lease lease) {
-        return change(lease, Action.FAIL);
+        return fail(lease, new Failure(FailureKind.NETWORK, null));
+    }
+
+    @Override
+    public boolean fail(Lease lease, Failure failure) {
+        java.util.Objects.requireNonNull(failure);
+        return transaction.execute(
+                status -> {
+                    Optional<Task> owned = locked(lease);
+                    if (owned.isEmpty() || owned.get().expired()) return false;
+                    Task task = owned.get();
+                    if (!task.usable()) {
+                        stop(task);
+                        return false;
+                    }
+                    Instant now = databaseNow();
+                    Instant retryAt = RetryAfter.parse(failure.retryAfter(), now).orElse(null);
+                    if (failure.kind() == FailureKind.AUTHENTICATION
+                            || failure.kind() == FailureKind.SCHEMA_INVALID
+                            || failure.kind() == FailureKind.SOURCE_NOT_APPROVED) {
+                        terminalFailure(task, failure.kind());
+                    } else {
+                        if (failure.kind() == FailureKind.RATE_LIMITED) {
+                            Instant minimum = now.plusSeconds(30L << Math.min(task.retries(), 2));
+                            sourceWait(
+                                    lease.sourceId(),
+                                    retryAt != null && retryAt.isAfter(minimum)
+                                            ? retryAt
+                                            : minimum);
+                        } else if (retryAt != null
+                                && failure.kind() == FailureKind.TEMPORARY_SERVER) {
+                            sourceWait(lease.sourceId(), retryAt);
+                        }
+                        retry(
+                                task,
+                                failure.kind().name().toLowerCase(java.util.Locale.ROOT),
+                                errorCode(failure.kind()),
+                                retryAt);
+                    }
+                    return true;
+                });
     }
 
     private enum Action {
         RENEW,
-        COMPLETE,
-        FAIL
+        COMPLETE
     }
 
     private boolean change(Lease lease, Action action) {
@@ -212,7 +319,6 @@ public final class JdbcTaskLeases implements TaskLeases {
                                     .update();
                             audit(task, "complete", "collection_synced");
                         }
-                        case FAIL -> retry(task, "execution_failed");
                     }
                     return true;
                 });
@@ -235,24 +341,72 @@ public final class JdbcTaskLeases implements TaskLeases {
     }
 
     private void retry(Task task, String reason) {
+        retry(task, reason, "SERVICE_UNAVAILABLE", null);
+    }
+
+    private static String errorCode(FailureKind kind) {
+        return switch (kind) {
+            case RATE_LIMITED -> "SOURCE_RATE_LIMITED";
+            case NETWORK, TEMPORARY_SERVER -> "SOURCE_UNAVAILABLE";
+            default -> throw new IllegalArgumentException("not retryable");
+        };
+    }
+
+    private void sourceWait(UUID sourceId, Instant until) {
+        jdbc.sql(
+                        """
+                INSERT INTO audit_log(request_id,object_type,object_id,system_actor,
+                                      action,reason,after_ref,created_at)
+                VALUES (?,'data_source',?,'collection-worker','source_wait',
+                        'retry_after',jsonb_build_object('resume_at',?::text),clock_timestamp())
+                """)
+                .params(UUID.randomUUID(), sourceId, until.toString())
+                .update();
+    }
+
+    private Instant databaseNow() {
+        return jdbc.sql("SELECT clock_timestamp()")
+                .query((row, index) -> row.getTimestamp(1).toInstant())
+                .single();
+    }
+
+    private void terminalFailure(Task task, FailureKind kind) {
+        String code = kind == FailureKind.SCHEMA_INVALID ? "SCHEMA_INVALID" : "SOURCE_NOT_APPROVED";
+        jdbc.sql(
+                        """
+                UPDATE collection_task SET state='failed',lease_id=NULL,lease_until=NULL,
+                       failed_at=clock_timestamp(),failure_stage='fetch',error_code=?,
+                       retryable=false,last_error=? WHERE id=?
+                """)
+                .params(code, kind.name(), task.lease().taskId())
+                .update();
+        jdbc.sql(
+                        "UPDATE collection_task SET state='stopped',finished_at=clock_timestamp() WHERE id=?")
+                .param(task.lease().taskId())
+                .update();
+        audit(task, "stop", "source_failure");
+    }
+
+    private void retry(Task task, String reason, String code, Instant retryAt) {
         UUID id = task.lease().taskId();
         jdbc.sql(
                         """
                 UPDATE collection_task SET state='failed',lease_id=NULL,lease_until=NULL,
-                       failed_at=clock_timestamp(),failure_stage='fetch',error_code='SERVICE_UNAVAILABLE',
+                       failed_at=clock_timestamp(),failure_stage='fetch',error_code=?,
                        retryable=retry_count<3,last_error=? WHERE id=?
                 """)
-                .params(reason.equals("lease_expired") ? "执行权已过期" : "采集执行中断", id)
+                .params(code, reason, id)
                 .update();
         if (task.retries() < 3) {
             jdbc.sql(
                             """
                     UPDATE collection_task SET state='retry',retry_count=retry_count+1,
                            next_run_at=greatest(next_run_at,
-                               failed_at+make_interval(secs=>30*(1<<retry_count)))
+                               failed_at+make_interval(secs=>30*(1<<retry_count)),
+                               coalesce(?::timestamptz,failed_at))
                      WHERE id=?
                     """)
-                    .param(id)
+                    .params(retryAt == null ? null : retryAt.toString(), id)
                     .update();
             audit(task, "retry", reason);
         } else {

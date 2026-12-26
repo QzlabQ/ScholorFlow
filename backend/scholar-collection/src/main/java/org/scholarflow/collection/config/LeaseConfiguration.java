@@ -1,6 +1,6 @@
 package org.scholarflow.collection.config;
 
-import org.scholarflow.collection.api.TaskLeases;
+import org.scholarflow.collection.api.SourceHttpClient;
 import org.scholarflow.collection.infrastructure.JdbcTaskLeases;
 import org.scholarflow.common.api.AuditTrail;
 import org.springframework.beans.factory.annotation.Value;
@@ -12,11 +12,16 @@ import org.springframework.transaction.PlatformTransactionManager;
 @Configuration(proxyBeanMethods = false)
 public class LeaseConfiguration {
     @Bean
-    TaskLeases taskLeases(
+    JdbcTaskLeases taskLeases(
             JdbcClient jdbc,
             PlatformTransactionManager manager,
             AuditTrail audit,
             @Value("${scholarflow.collection.max-concurrency:2}") int limit) {
         return new JdbcTaskLeases(jdbc, manager, audit, limit);
+    }
+
+    @Bean
+    SourceHttpClient sourceHttpClient(JdbcTaskLeases leases) {
+        return new SourceHttpClient(leases);
     }
 }

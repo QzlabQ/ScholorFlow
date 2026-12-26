@@ -7,6 +7,22 @@ import java.util.UUID;
 public interface TaskLeases {
     record Lease(UUID taskId, UUID sourceId, UUID leaseId, String checkpoint) {}
 
+    enum FailureKind {
+        NETWORK,
+        RATE_LIMITED,
+        TEMPORARY_SERVER,
+        AUTHENTICATION,
+        SCHEMA_INVALID,
+        SOURCE_NOT_APPROVED
+    }
+
+    /** Retry-After 保留原始响应值，由数据库事务按数据库时间解释。 */
+    record Failure(FailureKind kind, String retryAfter) {
+        public Failure {
+            java.util.Objects.requireNonNull(kind);
+        }
+    }
+
     Optional<Lease> claim();
 
     /** 回收一次过期、被叫停或许可失效的执行。 */
@@ -23,4 +39,6 @@ public interface TaskLeases {
     boolean complete(Lease lease);
 
     boolean fail(Lease lease);
+
+    boolean fail(Lease lease, Failure failure);
 }

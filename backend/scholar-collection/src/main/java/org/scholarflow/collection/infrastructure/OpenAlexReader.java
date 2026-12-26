@@ -25,9 +25,14 @@ public final class OpenAlexReader implements BibliographicReader {
         if (query.yearFrom() != null)
             filters.add("from_publication_date:" + query.yearFrom() + "-01-01");
         if (query.yearTo() != null) filters.add("to_publication_date:" + query.yearTo() + "-12-31");
-        if (query.updatedSince() != null)
+        if (query.updatedSince() != null) {
             filters.add("from_updated_date:" + query.updatedSince().toString().substring(0, 10));
-        filters.addAll(query.institutionIds().stream().map(id -> "institutions.id:" + id).toList());
+            filters.add(
+                    "to_updated_date:"
+                            + query.updatedBefore().minusSeconds(1).toString().substring(0, 10));
+        }
+        if (!query.institutionIds().isEmpty())
+            filters.add("institutions.id:" + String.join("|", query.institutionIds()));
         var params = new ArrayList<String>();
         if (!filters.isEmpty()) params.add("filter=" + enc(String.join(",", filters)));
         params.add("per-page=100");

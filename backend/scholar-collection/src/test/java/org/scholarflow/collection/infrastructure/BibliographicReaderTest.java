@@ -23,12 +23,26 @@ class BibliographicReaderTest {
                         2024,
                         List.of("I1", "I2"),
                         Instant.parse("2024-01-02T00:00:00Z"),
+                        Instant.parse("2024-02-01T00:00:00Z"),
                         "next page");
         var uri = reader.request(query);
+        var nextPageUri =
+                reader.request(
+                        new BibliographicQuery(
+                                query.endpoint(),
+                                query.yearFrom(),
+                                query.yearTo(),
+                                query.institutionIds(),
+                                query.updatedSince(),
+                                query.updatedBefore(),
+                                "cursor-from-later-page"));
+        assertThat(nextPageUri.getRawQuery()).contains("to_updated_date%3A2024-01-31");
         assertThat(uri.toString())
                 .contains("from_publication_date%3A2020-01-01")
                 .contains("to_publication_date%3A2024-12-31")
                 .contains("from_updated_date%3A2024-01-02")
+                .contains("to_updated_date%3A2024-01-31")
+                .contains("institutions.id%3AI1%7CI2")
                 .contains("cursor=next+page");
         var page =
                 reader.parse(
@@ -85,6 +99,7 @@ class BibliographicReaderTest {
                         null,
                         List.of(),
                         null,
+                        null,
                         "https://doi.org/10.1000/SF-01");
         assertThat(reader.request(query).toString()).endsWith("/10.1000%2Fsf-01");
         var page =
@@ -121,7 +136,30 @@ class BibliographicReaderTest {
                                                 null,
                                                 List.of(),
                                                 null,
+                                                null,
                                                 null)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(
+                        () ->
+                                new BibliographicQuery(
+                                        URI.create("https://api.openalex.org/works"),
+                                        null,
+                                        null,
+                                        List.of(),
+                                        Instant.parse("2024-01-01T00:00:00Z"),
+                                        Instant.parse("2024-02-01T00:00:00.001Z"),
+                                        null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(
+                        () ->
+                                new BibliographicQuery(
+                                        URI.create("https://api.openalex.org/works"),
+                                        null,
+                                        null,
+                                        List.of(),
+                                        Instant.parse("2024-01-01T00:00:00Z"),
+                                        null,
+                                        null))
                 .isInstanceOf(IllegalArgumentException.class);
         var cross = new CrossrefReader();
         assertThatThrownBy(
@@ -132,6 +170,7 @@ class BibliographicReaderTest {
                                                 null,
                                                 null,
                                                 List.of(),
+                                                null,
                                                 null,
                                                 "not-doi")))
                 .isInstanceOf(IllegalArgumentException.class);

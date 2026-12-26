@@ -13,6 +13,7 @@ public record BibliographicQuery(
         Integer yearTo,
         List<String> institutionIds,
         Instant updatedSince,
+        Instant updatedBefore,
         String cursor) {
     public BibliographicQuery {
         Objects.requireNonNull(endpoint, "endpoint");
@@ -23,6 +24,16 @@ public record BibliographicQuery(
                 || yearTo != null && (yearTo < 1800 || yearTo > 9999)
                 || yearFrom != null && yearTo != null && yearFrom > yearTo)
             throw new IllegalArgumentException("invalid year range");
+        if ((updatedSince == null) != (updatedBefore == null))
+            throw new IllegalArgumentException("incremental ranges require both bounds");
+        if (updatedSince != null) {
+            var cutoff = updatedBefore.atOffset(java.time.ZoneOffset.UTC);
+            if (!updatedSince.isBefore(updatedBefore)
+                    || cutoff.toLocalTime().toSecondOfDay() != 0
+                    || cutoff.getNano() != 0)
+                throw new IllegalArgumentException(
+                        "updatedBefore must be a later UTC date boundary");
+        }
         if (cursor != null && cursor.isBlank()) throw new IllegalArgumentException("blank cursor");
     }
 

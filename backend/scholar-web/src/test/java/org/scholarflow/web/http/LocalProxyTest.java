@@ -11,6 +11,8 @@ import java.time.Clock;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.scholarflow.auth.api.Sessions;
+import org.scholarflow.web.application.RequestFingerprint;
+import org.scholarflow.web.application.WriteReceipts;
 import org.scholarflow.web.infrastructure.SearchHealthIndicator;
 import org.scholarflow.web.security.CsrfTokens;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
@@ -35,6 +37,16 @@ class LocalProxyTest {
         @Bean
         Sessions sessions() {
             return mock(Sessions.class);
+        }
+
+        @Bean
+        WriteReceipts receipts() {
+            return mock(WriteReceipts.class);
+        }
+
+        @Bean
+        RequestFingerprint fingerprints() {
+            return mock(RequestFingerprint.class);
         }
 
         @Bean

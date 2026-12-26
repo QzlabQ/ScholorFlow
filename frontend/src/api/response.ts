@@ -44,16 +44,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function hint(
-  code: ErrorCode,
+  { code, message, current_version: version }: Problem,
   operation: string,
-  version: number | undefined,
   wait: number | null,
 ) {
   if (code === 'UNAUTHENTICATED' && operation === 'POST /sessions') return '登录名或密码错误。'
   if (code === 'RATE_LIMITED' && wait !== null) return '请求过于频繁，请在 ' + wait + ' 秒后重试。'
   if (code === 'CONFLICT') {
     if (operation === 'GET /search') return '检索凭据已失效，请从第一页重新查询。'
-    if (operation === 'POST /registrations') return '登录名已使用，请登录或更换登录名。'
+    if (operation === 'POST /registrations') {
+      // 重名与回执冲突共用 409，只有明确重名时才建议更换登录名。
+      return message === '登录名已被使用'
+        ? '登录名已使用，请登录或更换登录名。'
+        : '请先检查当前会话。若已注册，请用原账号登录，避免重复提交。'
+    }
     if (version !== undefined) return '资料已更新到第 ' + version + ' 版，请核对后再提交。'
   }
   return messages[code]
@@ -72,15 +76,7 @@ function problem(
     return new ApiError(status, fallback, requestId)
   }
   const { code, current_version: version, details } = value
-  return new ApiError(
-    status,
-    code,
-    requestId,
-    hint(code, operation, version, wait),
-    version,
-    details,
-    wait,
-  )
+  return new ApiError(status, code, requestId, hint(value, operation, wait), version, details, wait)
 }
 
 export async function readResponse(

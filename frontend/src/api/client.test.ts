@@ -164,6 +164,29 @@ it('注册、登录、改密和两种退出都更新防伪值，只有注册和�
   expect(new Set(writes.map((h) => h.get('X-CSRF-Token'))).size).toBe(5)
 })
 
+it.each([
+  ['登录名已被使用', '登录名已使用，请登录或更换登录名。'],
+  ['注册已完成，请检查当前会话或使用原账号登录', '请先检查当前会话'],
+  ['请求正在办理，请稍后查询', '请先检查当前会话'],
+  ['同一请求键对应的内容不一致', '请先检查当前会话'],
+  ['未知冲突，包含未审核的服务端文本', '请先检查当前会话'],
+])('T-31 注册冲突仅在确认重名时提示更换登录名：%s', async (message, expected) => {
+  const { api, transport } = stub(async (_, init) =>
+    reply(init, { code: 'CONFLICT', message }, 409),
+  )
+  const body = { login_name: 'reader', password: '示例输入' }
+  const action = api.prepare('post', '/registrations', { body })
+  const result = action.send()
+  await expect(result).rejects.toMatchObject({
+    status: 409,
+    code: 'CONFLICT',
+    message: expect.stringContaining(expected),
+  })
+  await expect(result).rejects.not.toHaveProperty('message', expect.stringContaining(message))
+  expect(action.send()).toBe(result)
+  expect(transport).toHaveBeenCalledTimes(2)
+})
+
 it('取消等待防伪值的写入时，另一项仍可完成', async () => {
   let release!: () => void
   const gate = new Promise<void>((resolve) => {

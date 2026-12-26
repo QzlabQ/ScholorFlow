@@ -3,6 +3,7 @@ package org.scholarflow.common.testing;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -31,7 +32,14 @@ public final class RoleDatabase implements AutoCloseable {
 
     public ConfigurableApplicationContext start(Class<?> application, Path storage, Role role)
             throws Exception {
-        Path root = Path.of("../..").toAbsolutePath().normalize();
+        Path root = Path.of("").toAbsolutePath().normalize();
+        while (root != null
+                && !Files.isRegularFile(root.resolve("docs/构件设计/数据库设计/sql/01_schema.sql"))) {
+            root = root.getParent();
+        }
+        if (root == null) {
+            throw new IllegalStateException("Cannot locate the ScholarFlow database design SQL");
+        }
         database.withEnv("SF_DB_WEB_USER", "sf_web_test")
                 .withEnv("SF_DB_WORKER_USER", "sf_worker_test")
                 .withEnv("WEB_PASSWORD", webPassword)

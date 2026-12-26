@@ -79,6 +79,32 @@ def unchanged(db: Connection, request: UUID) -> None:
         raise SearchError("public data changed during initial sync")
 
 
+class IndexNotReady(SearchError):
+    """样本尚未完成同步，须交由正常同步流程处理。"""
+
+
+def verify_public(node: LocalSearch, kind: str, expected: dict[str, int]) -> None:
+    # 使用与公开检索一致的条件。按实际编号逐项比对版本，避免总数相同却含旧版。
+    keys = sorted(expected)
+    for start in range(0, len(keys), 500):
+        batch = keys[start:start + 500]
+        result = node.request("POST", f"/sf-{kind}/_search", {
+            "size": len(batch), "track_total_hits": True, "_source": ["record_version", kind + "_id"],
+            "query": {"bool": {"filter": [
+                {"ids": {"values": batch}},
+                {"term": {"visibility": "public"}},
+                {"term": {"review_status": "reviewed"}},
+            ]}},
+        })
+        if result["timed_out"] or result["_shards"]["failed"]:
+            raise SearchError("incomplete search")
+        hits = result["hits"]["hits"]
+        actual = {hit["_id"]: hit["_source"]["record_version"] for hit in hits}
+        if (actual != {key: expected[key] for key in batch}
+                or any(hit["_source"].get(kind + "_id") != hit["_id"] for hit in hits)):
+            raise IndexNotReady("incomplete or stale public documents")
+
+
 def verify_counts(db: Connection, node: LocalSearch, data: Row) -> None:
     # 只核对样本编号。公开范围改变后以当前数据库为准，不能用旧回执确认新索引。
     epoch = "SELECT version FROM cache_epoch WHERE namespace='public'"
@@ -87,26 +113,32 @@ def verify_counts(db: Connection, node: LocalSearch, data: Row) -> None:
     if refresh["_shards"]["failed"]:
         raise SearchError("refresh failed")
     queries = {
-        "achievement": "SELECT id::text FROM public_work WHERE id=ANY(%s::uuid[])",
+        "achievement": "SELECT id::text,record_version FROM public_work WHERE id=ANY(%s::uuid[])",
         "scholar": """
-            SELECT id::text FROM scholar s WHERE s.is_public AND id=ANY(%s::uuid[])
+            SELECT id::text,s.version FROM scholar s WHERE s.is_public AND id=ANY(%s::uuid[])
             AND EXISTS (SELECT FROM profile_source p WHERE p.scholar_id=s.id AND p.display_allowed)
         """,
         "institution": """
-            SELECT id::text FROM institution i WHERE i.is_public AND id=ANY(%s::uuid[])
+            SELECT id::text,i.version FROM institution i WHERE i.is_public AND id=ANY(%s::uuid[])
             AND EXISTS (SELECT FROM profile_source p WHERE p.institution_id=i.id AND p.display_allowed)
         """,
     }
     for kind, statement in queries.items():
         keys = [row["id"] for row in data[kind + "s"]]
-        public = {row[0] for row in db.execute(statement, (keys,))}
-        # 撤回项残留不能抵消另一条公开文档的缺失。
-        for ids, expected in ((public, len(public)), (set(keys) - public, 0)):
-            if not ids:
-                continue
-            result = node.request("POST", f"/sf-{kind}/_count", {"query": {"ids": {"values": sorted(ids)}}})
-            if result["_shards"]["failed"] or result["count"] != expected:
-                raise SearchError("incomplete or stale index")
+        if db.execute("""
+            SELECT 1 FROM update_record u JOIN index_task t ON t.update_id=u.id
+            WHERE u.entity_type=%s AND u.entity_id=ANY(%s::uuid[])
+              AND t.state NOT IN ('done','obsolete') LIMIT 1
+        """, (kind, keys)).fetchone():
+            raise IndexNotReady("unfinished index task")
+        public = dict(db.execute(statement, (keys,)))
+        verify_public(node, kind, public)
+        # 已撤回的样本不应残留，即使文档已不满足公开查询条件。
+        removed = sorted(set(keys) - public.keys())
+        if removed:
+            result = node.request("POST", f"/sf-{kind}/_count", {"query": {"ids": {"values": removed}}})
+            if result["_shards"]["failed"] or result["count"]:
+                raise IndexNotReady("withdrawn documents remain")
     if db.execute(epoch).fetchone()[0] != version:
         raise SearchError("public data changed during verification")
 

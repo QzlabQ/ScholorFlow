@@ -22,7 +22,7 @@ try:
     from generate import ROOT as FIXTURES, counts, render
     from validate import validate_data
     import seed_db
-    from seed_index import synchronize
+    from seed_index import IndexNotReady, synchronize
 except ImportError:
     sys.exit("请先在独立环境运行 python -m pip install -r scripts/data/requirements.txt")
 
@@ -146,11 +146,12 @@ def restore(db: psycopg.Connection, data: Row, digest: str, home: Path) -> UUID:
     db.execute("SELECT set_config('sf.request_id',%s,true)", (str(request),))
     db.execute("SET LOCAL sf.system_actor='seed'")
     db.execute("SET LOCAL sf.reason='导入模拟资料'")
-    passwords = seed_db.accounts(db, data["accounts"])
+    timeline = seed_db.workflow_timeline(db, data)
+    passwords = seed_db.accounts(db, timeline["accounts"])
     seed_db.batches(db, data)
     seed_db.catalog(db, data)
     seed_db.link_evidence(db, request, data)
-    seed_db.workflows(db, data)
+    seed_db.workflows(db, timeline)
     db.execute("SET CONSTRAINTS ALL IMMEDIATE")
     summary = dict(dataset=data["dataset"], version=data["version"], sha256=digest,
                    counts=counts(data), environment="local", database="scholarflow",
@@ -218,6 +219,8 @@ def main() -> int:
             print("已有资料编号冲突，已停止导入", file=sys.stderr)
     except psycopg.Error as error:
         print(f"数据库操作未确认，请核对本机迁移和约束，SQLSTATE {error.sqlstate}", file=sys.stderr)
+    except IndexNotReady:
+        print("本机索引尚未同步完成，请核对公开状态、版本和同步待办后重试", file=sys.stderr)
     except SearchError:
         print("本机索引准备失败，请核对集群、映射和同步待办后重试", file=sys.stderr)
     except (OSError, ValueError, KeyError, TypeError):

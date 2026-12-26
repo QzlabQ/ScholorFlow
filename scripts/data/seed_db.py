@@ -2,13 +2,14 @@
 
 import secrets
 from collections.abc import Iterable
+from datetime import datetime
 from uuid import UUID, uuid4
 
 from argon2 import PasswordHasher
 from psycopg import Connection, sql
 from psycopg.types.json import Jsonb
 
-from catalog import Catalog, Row
+from catalog import REFERENCE, Catalog, Row
 
 
 def copy_rows(db: Connection, table: str, fields: str, rows: Iterable[Row]) -> None:
@@ -19,6 +20,22 @@ def copy_rows(db: Connection, table: str, fields: str, rows: Iterable[Row]) -> N
     with db.cursor().copy(statement) as stream:
         for row in rows:
             stream.write_row(tuple(row[key] for key in columns))
+
+
+def workflow_timeline(db: Connection, data: Row) -> Row:
+    # decide_claim 以数据库时间生成决定和通知。按同一个事务时刻平移模拟业务时间，
+    # 保留创建、提交和通知之间的相对间隔，不修改样本、采集原件或既有记录。
+    shift = db.execute("SELECT transaction_timestamp()").fetchone()[0] - REFERENCE
+    timeline = {}
+    for group in ("accounts", "claims", "corrections", "notifications"):
+        timeline[group] = []
+        for row in data[group]:
+            shifted = row.copy()
+            for key in ("created_at", "submitted_at", "updated_at"):
+                if row.get(key):
+                    shifted[key] = datetime.fromisoformat(row[key].replace("Z", "+00:00")) + shift
+            timeline[group].append(shifted)
+    return timeline
 
 
 def accounts(db: Connection, rows: list[Row]) -> dict[str, str]:

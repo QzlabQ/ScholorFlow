@@ -193,6 +193,9 @@ class SeedTest(unittest.TestCase):
         with self.assertRaises(SearchError):
             self.load()
         self.node.request("DELETE", f"/sf-achievement/_doc/{withdrawn}")
+        with self.assertRaisesRegex(seed_index.IndexNotReady, "unfinished"):
+            self.load()
+        self.complete_task(withdrawn)
         self.load()
         self.assertEqual(self.node.request("GET", "/sf-achievement/_count")["count"], 29)
         self.node.request("DELETE", "/sf-achievement-v1")
@@ -202,6 +205,72 @@ class SeedTest(unittest.TestCase):
             self.assertEqual(seed.main(), 1)
             self.assertNotIn("索引准备完成", output.getvalue())
         self.assertEqual(self.node.request("GET", "/sf-achievement/_count")["count"], 0)
+
+    def complete_task(self, key):
+        self.assertEqual(self.db.execute("""
+            UPDATE index_task t SET state='done',attempts=attempts+1
+            FROM update_record u WHERE u.id=t.update_id AND u.entity_id=%s AND t.state='pending'
+        """, (key,)).rowcount, 1)
+
+    def test_public_search_filters_and_versions_are_checked_on_replay(self):
+        self.load()
+        for kind in ("achievement", "scholar", "institution"):
+            key = self.scalar(f"SELECT id FROM {kind} LIMIT 1")
+            path = f"/sf-{kind}/_update/{key}"
+            for field, invalid, original in (("visibility", "private", "public"),
+                                             ("review_status", "pending", "reviewed"),
+                                             ("record_version", 2, 1)):
+                with self.subTest(kind=kind, field=field):
+                    self.node.request("POST", path, {"doc": {field: invalid}})
+                    with self.assertRaises(seed_index.IndexNotReady):
+                        self.load()
+                    doc = self.node.request("GET", f"/sf-{kind}/_doc/{key}")["_source"]
+                    self.assertEqual(doc[field], invalid)
+                    self.node.request("POST", path, {"doc": {field: original}})
+        self.load()
+
+    def test_updated_work_needs_completed_task_and_matching_version(self):
+        self.load()
+        with self.db.transaction():
+            self.db.execute("SELECT set_config('sf.request_id',gen_random_uuid()::text,true)")
+            self.db.execute("SET LOCAL sf.system_actor='test'")
+            self.db.execute("SET LOCAL sf.reason='title correction'")
+            key = self.scalar("""
+                UPDATE achievement SET title='改题',record_version=record_version+1
+                WHERE id=(SELECT id FROM public_work LIMIT 1) RETURNING id
+            """)
+        with patch.object(seed, "load_config", return_value=self.values), patch.object(seed, "ROOT", self.root), \
+                patch.object(Path, "home", return_value=self.home), patch.object(sys, "argv", ["seed.py", "minimal"]), \
+                patch("sys.stdout", new_callable=io.StringIO) as output, patch("sys.stderr", new_callable=io.StringIO) as errors:
+            self.assertEqual(seed.main(), 1)
+            self.assertNotIn("索引准备完成", output.getvalue())
+            self.assertIn("尚未同步完成", errors.getvalue())
+        self.complete_task(key)
+        with self.assertRaisesRegex(seed_index.IndexNotReady, "stale"):
+            self.load()
+        self.node.request("POST", f"/sf-achievement/_update/{key}", {"doc": {"record_version": 2, "title": "改题"}})
+        self.load()
+        self.assertEqual(self.scalar("SELECT count(*) FROM achievement WHERE title='改题' AND record_version=2"), 1)
+
+    def test_claim_times_follow_database_clock_and_stay_stable_on_replay(self):
+        self.load()
+        query = """
+            SELECT c.id, c.created_at, s.submitted_at, c.updated_at, a.created_at, n.created_at
+            FROM claim_application c JOIN claim_submission s ON s.application_id=c.id
+            JOIN audit_log a ON a.object_type='claim' AND a.object_id=c.id
+            JOIN notification_event n ON n.audit_id=a.id AND n.target_id=c.id ORDER BY c.id
+        """
+        initial = self.db.execute(query).fetchall()
+        self.assertEqual(len(initial), 4)
+        now = self.scalar("SELECT clock_timestamp()")
+        for _, created, submitted, updated, recorded, notified in initial:
+            self.assertLess(created, submitted)
+            self.assertLessEqual(submitted, updated)
+            self.assertLessEqual(submitted, recorded)
+            self.assertLessEqual(recorded, notified)
+            self.assertLessEqual(notified, now)
+        self.load()
+        self.assertEqual(self.db.execute(query).fetchall(), initial)
 
     def test_profile_permission_changes_are_verified(self):
         self.load()

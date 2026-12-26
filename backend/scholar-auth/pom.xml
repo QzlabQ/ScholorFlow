@@ -60,15 +60,11 @@
       <plugin>
         <groupId>org.jacoco</groupId>
         <artifactId>jacoco-maven-plugin</artifactId>
-        <version>0.8.14</version>
         <executions>
           <execution>
-            <goals><goal>prepare-agent</goal></goals>
-          </execution>
-          <execution>
-            <id>coverage</id>
+            <id>check-auth-coverage</id>
             <phase>verify</phase>
-            <goals><goal>report</goal><goal>check</goal></goals>
+            <goals><goal>check</goal></goals>
             <configuration>
               <rules>
                 <rule>

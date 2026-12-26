@@ -23,6 +23,10 @@ import org.scholarflow.processing.api.RecordMatcher;
 import org.scholarflow.processing.cleaning.Normalization;
 
 public final class MatchingService implements RecordMatcher {
+    public static Set<String> titlePairs(String normalizedTitle) {
+        return Similarity.pairs(normalizedTitle);
+    }
+
     private record Ranked(Work work, Similarity title, WorkIdentifiers identifiers) {}
 
     @Override

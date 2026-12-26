@@ -80,6 +80,8 @@ class ApiTest {
                 case "auth" -> new ApiFailure(UNAUTHENTICATED, "需要登录");
                 case "limit" -> ApiFailure.rateLimited(7);
                 case "conflict" -> new ApiFailure(CONFLICT, "资料已变更");
+                case "receipt" ->
+                        new org.scholarflow.web.application.WriteReceipts.Conflict("对象版本已变化");
                 default -> new IllegalStateException("private details");
             };
         }
@@ -189,6 +191,15 @@ class ApiTest {
                         .andReturn()
                         .getResponse();
         assertThat(response.getContentAsString()).doesNotContain("private details");
+    }
+
+    @Test
+    void mapsWriteReceiptConflictTo409WithBusinessMessage() throws Exception {
+        mvc.perform(get("/api/v1/errors/receipt"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"))
+                .andExpect(jsonPath("$.message").value("对象版本已变化"))
+                .andExpect(jsonPath("$.request_id").isNotEmpty());
     }
 
     @Test

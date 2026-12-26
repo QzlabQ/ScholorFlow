@@ -32,7 +32,6 @@ import org.scholarflow.statistics.domain.StatisticsSnapshot.AnnualCoverage;
 public final class PublicStatisticsService implements StatisticsService {
     private static final String UNKNOWN_KEY = "unknown";
     private static final String UNASSIGNED_KEY = "unassigned";
-    private static final int MAX_LABEL_CODE_POINTS = 200;
 
     private final StatisticsRepository repository;
     private final Clock clock;
@@ -46,7 +45,8 @@ public final class PublicStatisticsService implements StatisticsService {
     public StatisticsResult statistics(StatisticsQuery query) {
         Objects.requireNonNull(query, "query");
         StatisticsSnapshot snapshot = repository.load(query);
-        List<PublicWork> selected = selectWorks(snapshot.works(), query);
+        List<PublicWork> selected =
+                PublicWorks.selectWorks(snapshot.works(), query.filters(), query.domainMode());
         Instant calculatedAt = clock.instant();
         int sampleCount = selected.size();
         Set<UUID> scholars = new HashSet<>();
@@ -238,7 +238,7 @@ public final class PublicStatisticsService implements StatisticsService {
     }
 
     private static DimensionValue domainValue(StatisticsSnapshot snapshot, UUID id) {
-        String label = displayLabel(snapshot.domainNames().get(id), id);
+        String label = PublicWorks.displayLabel(snapshot.domainNames().get(id), id);
         return new DimensionValue(Dimension.DOMAIN, id.toString(), label);
     }
 
@@ -254,19 +254,9 @@ public final class PublicStatisticsService implements StatisticsService {
                                 new DimensionValue(
                                         Dimension.INSTITUTION,
                                         id.toString(),
-                                        displayLabel(snapshot.institutionNames().get(id), id)))
+                                        PublicWorks.displayLabel(
+                                                snapshot.institutionNames().get(id), id)))
                 .toList();
-    }
-
-    private static String displayLabel(String name, UUID id) {
-        if (name == null || name.isBlank()) {
-            return id.toString();
-        }
-        if (name.codePointCount(0, name.length()) <= MAX_LABEL_CODE_POINTS) {
-            return name;
-        }
-        int end = name.offsetByCodePoints(0, MAX_LABEL_CODE_POINTS - 1);
-        return name.substring(0, end) + "…";
     }
 
     private static DimensionValue typeValue(AchievementType type) {
@@ -364,70 +354,6 @@ public final class PublicStatisticsService implements StatisticsService {
         }
         int label = left.label().compareToIgnoreCase(right.label());
         return label != 0 ? label : left.key().compareTo(right.key());
-    }
-
-    private static List<PublicWork> selectWorks(List<PublicWork> source, StatisticsQuery query) {
-        Map<UUID, PublicWork> unique = new LinkedHashMap<>();
-        for (PublicWork work : source) {
-            unique.merge(work.id(), work, PublicStatisticsService::merge);
-        }
-        return unique.values().stream().filter(work -> matches(work, query)).toList();
-    }
-
-    private static PublicWork merge(PublicWork left, PublicWork right) {
-        if (left.type() != right.type() || !Objects.equals(left.year(), right.year())) {
-            throw new IllegalArgumentException("duplicate public work has inconsistent content");
-        }
-        Set<UUID> domains = new LinkedHashSet<>(left.domainIds());
-        domains.addAll(right.domainIds());
-        Set<UUID> institutions = new LinkedHashSet<>(left.institutionIds());
-        institutions.addAll(right.institutionIds());
-        Set<UUID> scholars = new LinkedHashSet<>(left.confirmedScholarIds());
-        scholars.addAll(right.confirmedScholarIds());
-        if (left.primaryDomainId().isPresent()
-                && right.primaryDomainId().isPresent()
-                && !left.primaryDomainId().equals(right.primaryDomainId())) {
-            throw new IllegalArgumentException(
-                    "duplicate public work has different primary domains");
-        }
-        return new PublicWork(
-                left.id(),
-                left.type(),
-                left.year(),
-                left.updatedAt().isAfter(right.updatedAt()) ? left.updatedAt() : right.updatedAt(),
-                domains,
-                left.primaryDomainId().isPresent()
-                        ? left.primaryDomainId()
-                        : right.primaryDomainId(),
-                institutions,
-                scholars);
-    }
-
-    private static boolean matches(PublicWork work, StatisticsQuery query) {
-        if (query.yearFrom() != null && (work.year() == null || work.year() < query.yearFrom())) {
-            return false;
-        }
-        if (query.yearTo() != null && (work.year() == null || work.year() > query.yearTo())) {
-            return false;
-        }
-        if (!query.types().isEmpty() && !query.types().contains(work.type())) {
-            return false;
-        }
-        if (!query.domainIds().isEmpty()) {
-            Set<UUID> available =
-                    query.domainMode() == StatisticsQuery.DomainMode.PRIMARY
-                            ? work.primaryDomainId().map(Set::of).orElse(Set.of())
-                            : work.domainIds();
-            if (Collections.disjoint(available, query.domainIds())) {
-                return false;
-            }
-        }
-        if (!query.institutionIds().isEmpty()
-                && Collections.disjoint(work.institutionIds(), query.institutionIds())) {
-            return false;
-        }
-        return query.authorIds().isEmpty()
-                || !Collections.disjoint(work.confirmedScholarIds(), query.authorIds());
     }
 
     private static String method(Metric metric) {

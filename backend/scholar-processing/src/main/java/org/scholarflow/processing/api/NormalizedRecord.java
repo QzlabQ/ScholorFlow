@@ -37,6 +37,21 @@ public record NormalizedRecord(
         }
     }
 
+    public NormalizedRecord withVersion(long version) {
+        return new NormalizedRecord(
+                recordId,
+                type,
+                title,
+                titleNormalized,
+                year,
+                identifiers,
+                authors,
+                institutions,
+                domains,
+                source,
+                version);
+    }
+
     public enum IdentifierKind {
         DOI("doi"),
         SOURCE_RECORD("source_record"),

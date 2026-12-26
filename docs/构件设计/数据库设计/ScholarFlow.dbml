@@ -154,6 +154,7 @@ Table scholar.source_record {
   digest "text" [not null, note: '规范化载荷的 SHA-256']
   published_on "date" [note: '来源公布日期']
   verified_at "timestamptz" [note: '最近人工核实时间']
+  match_input "jsonb" [note: '清洗规则版本、来源编号范围与比对输入']
   indexes {
     (source_id, source_record_id, digest) [unique]
     (id, source_id) [unique]
@@ -415,6 +416,7 @@ Table scholar.match_candidate {
   decision "text" [not null, default: `'pending'::text`, note: '人工判断']
   reviewer_id "uuid" [note: '复核人']
   batch_id "uuid" [note: '所属批次']
+  evidence "jsonb" [note: '候选生成时的两端版本、资料与比对依据']
   Note: '匹配候选'
 }
 
@@ -537,6 +539,7 @@ Table scholar.search_snapshot {
 Table scholar.cache_epoch {
   namespace "text" [pk, not null, note: '分类或公开资料']
   version "bigint" [not null, default: `1`, note: '对应范围的当前版本']
+  updated_at "timestamptz" [not null, default: `clock_timestamp()`, note: '当前版本的更新时间']
   Note: '公开结果的缓存版本'
 }
 

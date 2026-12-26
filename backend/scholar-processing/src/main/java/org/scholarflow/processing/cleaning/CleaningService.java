@@ -45,7 +45,7 @@ public final class CleaningService implements RecordCleaner {
     @Override
     public List<ProcessingResult> clean(CleaningBatch batch) {
         Objects.requireNonNull(batch, "batch");
-        Set<String> seen = new HashSet<>();
+        Set<DuplicateKey> seen = new HashSet<>();
         List<ProcessingResult> results = new ArrayList<>(batch.rows().size());
         for (CleaningRow row : batch.rows()) {
             Cleaned cleaned = cleanRow(row);
@@ -462,19 +462,17 @@ public final class CleaningService implements RecordCleaner {
         return List.copyOf(result);
     }
 
-    private static String duplicateKey(NormalizedRecord record) {
+    private record DuplicateKey(
+            String source, AchievementType type, Set<SourceKey> identifiers, String content) {}
+
+    private static DuplicateKey duplicateKey(NormalizedRecord record) {
         String source = Normalization.comparison(record.source().sourceName());
-        if (record.source().sourceRecordId().isPresent()) {
-            return source
-                    + "\0id:"
-                    + Normalization.comparison(record.source().sourceRecordId().orElseThrow());
+        var identifiers = SourceKey.of(record);
+        if (!identifiers.isEmpty()) {
+            return new DuplicateKey(source, record.type(), identifiers, "");
         }
         StringBuilder key =
-                new StringBuilder(source)
-                        .append("\0content:")
-                        .append(record.type().value())
-                        .append('\0')
-                        .append(record.titleNormalized())
+                new StringBuilder(record.titleNormalized())
                         .append('\0')
                         .append(record.year() == null ? "" : record.year())
                         .append('\0');
@@ -493,7 +491,7 @@ public final class CleaningService implements RecordCleaner {
             key.append(institution.normalizedId().orElse(institution.normalizedName()))
                     .append('\0');
         }
-        return key.toString();
+        return new DuplicateKey(source, record.type(), identifiers, key.toString());
     }
 
     private static int codePoints(String value) {

@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.scholarflow.collection.api.CollectionFailure;
 import org.scholarflow.collection.api.CollectionRunner;
 import org.scholarflow.collection.api.TaskLeases;
 import org.scholarflow.collection.api.TaskLeases.Lease;
@@ -81,6 +82,20 @@ class CollectionJobTest {
             job.poll();
             verify(leases, timeout(5000)).fail(lease);
             verify(leases, never()).complete(lease);
+        }
+    }
+
+    @Test
+    void passesClassifiedFailureToLeaseManager() {
+        var failure = new TaskLeases.Failure(TaskLeases.FailureKind.RATE_LIMITED, "90");
+        try (var job =
+                job(
+                        (current, active) -> {
+                            throw new CollectionFailure(failure);
+                        })) {
+            job.poll();
+            verify(leases, timeout(5000)).fail(lease, failure);
+            verify(leases, never()).fail(lease);
         }
     }
 

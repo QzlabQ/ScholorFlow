@@ -4,6 +4,7 @@ import static org.scholarflow.common.api.ApplicationError.Code.*;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
+import org.scholarflow.auth.api.UnauthenticatedException;
 import org.scholarflow.common.api.AuditWriteException;
 import org.scholarflow.common.api.RequestContext;
 import org.scholarflow.web.infrastructure.AuditFailures;
@@ -87,6 +88,8 @@ final class ApiAdvice implements ResponseBodyAdvice<Object> {
         var failure =
                 switch (error) {
                     case ApiFailure expected -> expected;
+                    case UnauthenticatedException ignored ->
+                            new ApiFailure(UNAUTHENTICATED, "需要登录或登录信息无效");
                     case AuditWriteException ignored -> auditWriteFailed();
                     case DataIntegrityViolationException failureOfWrite
                             when AuditFailures.isAuditWrite(failureOfWrite) ->
@@ -99,6 +102,8 @@ final class ApiAdvice implements ResponseBodyAdvice<Object> {
                     case DataAccessResourceFailureException ignored -> databaseUnavailable();
                     case CannotCreateTransactionException ignored -> databaseUnavailable();
                     case QueryTimeoutException ignored -> databaseUnavailable();
+                    case org.scholarflow.web.application.WriteReceipts.Conflict conflict ->
+                            new ApiFailure(CONFLICT, conflict.getMessage());
                     case RestClientException ignored ->
                             new ApiFailure(
                                     SERVICE_UNAVAILABLE,
@@ -131,7 +136,7 @@ final class ApiAdvice implements ResponseBodyAdvice<Object> {
         return new ApiFailure(AUDIT_WRITE_FAILED, "操作记录保存失败，本次变更已取消。");
     }
 
-    private static ApiFailure databaseUnavailable() {
+    static ApiFailure databaseUnavailable() {
         return new ApiFailure(SERVICE_UNAVAILABLE, "数据库暂不可用，无法核实当前资料");
     }
 }

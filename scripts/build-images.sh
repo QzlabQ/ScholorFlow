@@ -1,7 +1,9 @@
 #!/bin/sh
 # 在已通过检查的提交上运行。只把静态产物、配置和各自的 JAR 送给 Docker。
 set -eu
+caller_dir=$(pwd)
 cd "$(dirname "$0")/.."
+ROOT=$(pwd)
 revision=$(git rev-parse HEAD)
 if ! git diff --quiet HEAD -- backend frontend deploy scripts/build-images.sh; then
     echo "Commit build inputs first." >&2
@@ -11,6 +13,13 @@ fi
     echo "Use Node 24.24.0 and npm 11.21.3." >&2
     exit 1
 }
+raw_artifact_dir=${SF_BUILD_ARTIFACT_DIR:-"$ROOT/.local/build/$revision"}
+case "$raw_artifact_dir" in
+    /*) artifact_dir=$raw_artifact_dir ;;
+    *) artifact_dir="$caller_dir/$raw_artifact_dir" ;;
+esac
+mkdir -p "$artifact_dir"
+artifact_dir=$(cd "$artifact_dir" && pwd)
 work=$(mktemp -d)
 trap 'rm -r "$work"' EXIT
 git archive "$revision" frontend backend deploy docs/构件设计/数据库设计/css | tar -x -C "$work"
@@ -42,4 +51,13 @@ for role in web worker; do
     cp backend/scholar-"$role"/target/scholar-"$role"-*.jar "$role/app.jar"
     build "$role" deploy/Dockerfile "$role"
 done
+docker pull flyway/flyway:12.11.0-alpine
+docker tag flyway/flyway:12.11.0-alpine "scholarflow/migration:$revision"
+docker pull postgres:16.16-alpine
+docker tag postgres:16.16-alpine "scholarflow/postgres:$revision"
+docker save -o "$artifact_dir/images.tar" \
+    "scholarflow/frontend:$revision" "scholarflow/web:$revision" \
+    "scholarflow/worker:$revision" "scholarflow/migration:$revision" \
+    "scholarflow/postgres:$revision"
+printf 'Release image archive: %s\n' "$artifact_dir/images.tar"
 printf 'SF_IMAGE_TAG=%s\n' "$revision"

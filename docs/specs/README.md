@@ -37,7 +37,9 @@
 
 [DEV-12 / #24](https://github.com/QzlabQ/ScholorFlow/issues/24) 的[后端检查](../测试与验证指南.md#后端检查与报告)包含 T-20 事务回滚（`backend/scholar-web/src/test/java/org/scholarflow/web/TransactionIT.java`）、T-22 [并发验证](../构件设计/数据库设计/tests/concurrency.py)和 MOD-03 检索测试（`tests/integration/test_local_search.py`）。[覆盖率测试](../../scripts/test_backend_coverage.py)核对各模块的最低要求与报告缺失时的处理。
 
-[DATA-04 / #31](https://github.com/QzlabQ/ScholorFlow/issues/31) 为 [MOD-02](MOD-02.md) 提供模拟配对样本。复核说明见 `tests/fixtures/annotations/README.md`。[生成脚本](../../scripts/data/annotation_samples.py)准备成果与学者各 200 对，[标注工具](../../scripts/data/annotations.py)保存双人判断及复议依据，按对象分开调参集和留出集。[流程测试](../../scripts/data/test_annotations.py)核对 T-02、T-04、T-28 相关输入及分组隔离。人工复核进度和算法评估结果另行记录。
+[DATA-04 / #31](https://github.com/QzlabQ/ScholorFlow/issues/31) 为 [MOD-02](MOD-02.md) 提供模拟配对样本。复核说明见 `tests/fixtures/annotations/README.md`。[生成脚本](../../scripts/data/annotation_samples.py)准备成果与学者各 200 对，[标注工具](../../scripts/data/annotations.py)保存双人判断及复议依据，按对象分开调参集和留出集。[流程测试](../../scripts/data/test_annotations.py)核对 T-02、T-04、T-28 相关输入及分组隔离。
+
+人工标注保存在 `tests/fixtures/annotations/reviewed/`，共 400 对，包含 800 条独立判断和 66 对复议结果。`final/tuning.jsonl` 含 280 对，规则和阈值确定后再用 `final/holdout.jsonl` 的 120 对进行评估。`final/manifest.json` 记录各组数量及文件摘要。每条判断中的 `file` 以 `reviewed/` 为起点，`line` 指向原表中的行号。首轮缺少表号的 324 对沿用 `original` 和 `independent` 区分原表与独立补标表。
 
 ## 共同约定
 

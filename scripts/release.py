@@ -610,6 +610,19 @@ def host_migrate(release: Path, manifest: dict[str, Any]) -> None:
         raise ReleaseError("数据库迁移或校验失败，网站与采集均保持旧版本") from error
 
 
+def validate_release_target(tag: str) -> tuple[Path, dict[str, Any]]:
+    if not HEX_40.fullmatch(tag):
+        raise ReleaseError("先前版本标记无效")
+    target = RELEASE_ROOT / tag
+    if not target.is_dir():
+        raise ReleaseError("先前版本的发布包已不存在")
+    target_manifest = validate_manifest(target, require_repo_default=False)
+    if target_manifest["commit"] != tag:
+        raise ReleaseError("先前版本的发布清单与目录提交不一致")
+    verify_host_images(target_manifest)
+    return target, target_manifest
+
+
 def host_deploy(args: argparse.Namespace, role: str) -> None:
     manifest = validate_manifest(args.release)
     commit = manifest["commit"]
@@ -638,6 +651,7 @@ def host_deploy(args: argparse.Namespace, role: str) -> None:
         restored = True
         try:
             if prior_tag:
+                validate_release_target(prior_tag)
                 update_env_tag(env_file, prior_tag)
                 docker_compose(role, prior_tag, ["up", "-d", "--wait", "--wait-timeout", "180"])
             else:
@@ -695,13 +709,7 @@ def host_rollback(args: argparse.Namespace, role: str) -> None:
         raise ReleaseError("先前版本标记无效")
     if tag == active_tag:
         raise ReleaseError("上一版本与当前版本相同，拒绝回退")
-    target = RELEASE_ROOT / tag
-    if not target.is_dir():
-        raise ReleaseError("先前版本的发布包已不存在")
-    target_manifest = validate_manifest(target, require_repo_default=False)
-    if target_manifest["commit"] != tag:
-        raise ReleaseError("先前版本的发布清单与目录提交不一致")
-    verify_host_images(target_manifest)
+    target, _ = validate_release_target(tag)
     previous_snapshot = snapshot_file(previous)
     active_snapshot = snapshot_file(active_file)
     current_snapshot = snapshot_link(current)
@@ -718,6 +726,7 @@ def host_rollback(args: argparse.Namespace, role: str) -> None:
     except (ReleaseError, OSError) as failure:
         if active_tag and HEX_40.fullmatch(active_tag):
             try:
+                validate_release_target(active_tag)
                 update_env_tag(env_file, active_tag)
                 docker_compose(role, active_tag, ["up", "-d", "--wait", "--wait-timeout", "180"])
             except (ReleaseError, OSError):
@@ -955,9 +964,7 @@ def main(argv: list[str] | None = None) -> int:
             print(check_running(args.command.removeprefix("host-check-")))
         elif args.command.startswith("host-inspect-"):
             tag = check_running(args.command.removeprefix("host-inspect-"))
-            manifest = load_json(RELEASE_ROOT / tag / "release.json")
-            if manifest.get("commit") != tag or not str(manifest.get("run_id", "")).isdigit():
-                raise ReleaseError("正在运行的版本与发布清单不符或缺少构建编号")
+            _, manifest = validate_release_target(tag)
             print(tag, manifest["run_id"])
         elif args.command == "host-deploy-web":
             host_deploy(args, "web")

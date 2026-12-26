@@ -125,6 +125,7 @@ class ReleaseTests(unittest.TestCase):
             root = Path(temp)
             package = root / "release"
             manifest = make_release(package)
+            make_release(root / "opt/scholarflow/releases" / ("a" * 40), commit="a" * 40)
             state = root / "etc/scholarflow"
             state.mkdir(parents=True)
             (state / "web.env").write_text("SF_IMAGE_TAG=" + "a" * 40 + "\nSECRET=not-read\n")
@@ -139,6 +140,7 @@ class ReleaseTests(unittest.TestCase):
             with patch.object(release, "STATE_ROOT", state), \
                  patch.object(release, "INSTALL_ROOT", root / "opt/scholarflow"), \
                  patch.object(release, "RELEASE_ROOT", root / "opt/scholarflow/releases"), \
+                 patch.object(release, "verify_host_images"), \
                  patch.object(release, "host_migrate") as migrate, \
                  patch.object(release, "docker_compose", side_effect=fake_compose):
                 with self.assertRaisesRegex(release.ReleaseError, "已恢复"):
@@ -200,6 +202,7 @@ class ReleaseTests(unittest.TestCase):
             release_root = root / "opt/scholarflow/releases"
             state.mkdir(parents=True)
             make_release(release_root / ("a" * 40), commit="a" * 40)
+            make_release(release_root / ("b" * 40), commit="b" * 40)
             (state / "worker.env").write_text("SF_IMAGE_TAG=" + "b" * 40 + "\n")
             (state / "previous-worker-tag").write_text("a" * 40 + "\n")
             (state / "active-worker-sha").write_text("b" * 40 + "\n")
@@ -396,10 +399,11 @@ class ReleaseTests(unittest.TestCase):
             package = root / "releases" / tag
             put(root / "worker.env", f"SF_IMAGE_TAG={tag}\n".encode())
             put(root / "active-worker-sha", tag.encode())
-            put(package / "release.json", json.dumps({"commit": tag, "run_id": 12345}).encode())
+            make_release(package, commit=tag)
             cmd = ["host-inspect-worker", "--release", str(root / "current-worker")]
             with patch.object(release, "STATE_ROOT", root), patch.object(release, "INSTALL_ROOT", root), \
                  patch.object(release, "RELEASE_ROOT", root / "releases"), \
+                 patch.object(release, "verify_host_images"), \
                  patch.object(Path, "is_symlink", return_value=True), \
                  patch.object(Path, "resolve", return_value=package) as resolve, \
                  patch.object(release, "docker_compose") as compose, patch("sys.stdout", new=io.StringIO()) as out:
@@ -471,6 +475,7 @@ class ReleaseTests(unittest.TestCase):
             with patch.object(release, "STATE_ROOT", root), \
                  patch.object(release, "INSTALL_ROOT", root), \
                  patch.object(release, "RELEASE_ROOT", releases), \
+                 patch.object(release, "verify_host_images"), \
                  patch.object(release, "host_migrate"), \
                  patch.object(release, "docker_compose", side_effect=record_compose), \
                  patch.object(release, "write_private_file", side_effect=fail_active), \
@@ -600,6 +605,131 @@ class ReleaseTests(unittest.TestCase):
                 (folder / "release.json").write_text(json.dumps(manifest) + "\n", encoding="utf-8")
                 with self.assertRaisesRegex(release.ReleaseError, "兼容"):
                     release.validate_manifest(folder)
+
+    def test_auto_recovery_rejects_tampered_previous_bundle_without_starting_it(self):
+        old, new = "a" * 40, "b" * 40
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            releases = root / "releases"
+            make_release(releases / old, commit=old)
+            make_release(releases / new, commit=new)
+            (releases / old / "deploy/web/compose.yaml").write_text("tampered")
+            put(root / "web.env", f"SF_IMAGE_TAG={old}\n".encode())
+            put(root / "active-web-sha", f"{old}\n".encode())
+            put(root / "current-web", str(releases / old).encode())
+            actions = []
+
+            def fail_new_health(role, tag, action):
+                actions.append((role, tag, action[0]))
+                if tag == new and action[0] == "up":
+                    raise release.ReleaseError("simulated health failure")
+
+            with patch.object(release, "STATE_ROOT", root), \
+                 patch.object(release, "INSTALL_ROOT", root), \
+                 patch.object(release, "RELEASE_ROOT", releases), \
+                 patch.object(release, "verify_host_images") as verify_images, \
+                 patch.object(release, "host_migrate"), \
+                 patch.object(release, "docker_compose", side_effect=fail_new_health):
+                with self.assertRaisesRegex(release.ReleaseError, "未能确认旧版恢复状态"):
+                    release.host_deploy(SimpleNamespace(release=releases / new), "web")
+                verify_images.assert_not_called()
+            self.assertFalse(any(tag == old for _, tag, _ in actions))
+
+    def test_quick_check_rejects_mismatched_report_run_id(self):
+        tag = "b" * 40
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            package = root / "releases" / tag
+            manifest = make_release(package, commit=tag)
+            report_path = package / "report.json"
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            report["run_id"] = 99999
+            report_path.write_text(json.dumps(report) + "\n", encoding="utf-8")
+            manifest["files"]["report.json"] = release.digest(report_path)
+            (package / "release.json").write_text(json.dumps(manifest) + "\n", encoding="utf-8")
+            put(root / "worker.env", f"SF_IMAGE_TAG={tag}\n".encode())
+            put(root / "active-worker-sha", tag.encode())
+            cmd = ["host-inspect-worker", "--release", str(root / "current-worker")]
+            with patch.object(release, "STATE_ROOT", root), \
+                 patch.object(release, "INSTALL_ROOT", root), \
+                 patch.object(release, "RELEASE_ROOT", root / "releases"), \
+                 patch.object(release, "verify_host_images") as verify_images, \
+                 patch.object(Path, "is_symlink", return_value=True), \
+                 patch.object(Path, "resolve", return_value=package), \
+                 patch.object(release, "docker_compose") as compose:
+                compose.return_value.stdout = json.dumps({"Service": "worker", "State": "running",
+                    "Health": "healthy", "Image": f"scholarflow/worker:{tag}"})
+                self.assertEqual(release.main(cmd), 2)
+                verify_images.assert_not_called()
+
+    def test_build_images_resolves_relative_artifact_dir_before_cd(self):
+        import shutil
+        import subprocess
+        shell = shutil.which("sh")
+        if not shell:
+            self.skipTest("sh is not available")
+        script = (release.ROOT / "scripts/build-images.sh").resolve()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / "repo"
+            scripts_dir = repo / "scripts"
+            fake_bin = root / "bin"
+            caller = root / "caller"
+            for directory in (scripts_dir, fake_bin, caller):
+                directory.mkdir(parents=True)
+            (scripts_dir / "build-images.sh").write_bytes(script.read_bytes())
+            # Provide stub tools so the real script runs all path handling without Docker/Node/Git.
+            stubs = {
+                "git": (
+                    "#!/bin/sh\n"
+                    "case \"$1\" in\n"
+                    "  rev-parse) echo " + "b" * 40 + " ;;\n"
+                    "  diff) exit 0 ;;\n"
+                    "  archive) echo stub ;;\n"
+                    "esac\n"
+                ),
+                "tar": (
+                    "#!/bin/sh\ncat >/dev/null\n"
+                    "dest=.; prev=\"\"\n"
+                    "for arg in \"$@\"; do\n"
+                    "  if [ \"$prev\" = -C ]; then dest=$arg; fi\n"
+                    "  prev=$arg\n"
+                    "done\n"
+                    "cd \"$dest\"\n"
+                    "mkdir -p frontend/dist backend/scholar-web/target backend/scholar-worker/target deploy/web\n"
+                    "printf '#!/bin/sh\\nexit 0\\n' > backend/mvnw\nchmod +x backend/mvnw\n"
+                    "touch backend/scholar-web/target/scholar-web-1.jar backend/scholar-worker/target/scholar-worker-1.jar\n"
+                    "touch deploy/web/nginx.conf deploy/web/Dockerfile deploy/Dockerfile\n"
+                ),
+                "node": "#!/bin/sh\necho v24.24.0\n",
+                "npm": "#!/bin/sh\nif [ \"$1\" = -v ]; then echo 11.21.3; fi\n",
+                "docker": (
+                    "#!/bin/sh\n"
+                    "if [ \"$1\" = save ]; then\n"
+                    "  out=\"\"; prev=\"\"\n"
+                    "  for arg in \"$@\"; do\n"
+                    "    if [ \"$prev\" = -o ]; then out=$arg; fi\n"
+                    "    prev=$arg\n"
+                    "  done\n"
+                    "  printf 'saved' > \"$out\"\n"
+                    "fi\n"
+                ),
+            }
+            for name, content in stubs.items():
+                tool = fake_bin / name
+                tool.write_text(content, encoding="utf-8", newline="\n")
+                tool.chmod(0o755)
+            import os
+            env = dict(os.environ)
+            env["PATH"] = f"{fake_bin}{os.pathsep}{env.get('PATH', '')}"
+            env["SF_BUILD_ARTIFACT_DIR"] = "relative-out"
+            result = subprocess.run(
+                [shell, str(scripts_dir / "build-images.sh")],
+                cwd=caller, env=env, text=True, capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, msg=result.stderr)
+            self.assertTrue((caller / "relative-out" / "images.tar").is_file())
+            self.assertEqual((caller / "relative-out" / "images.tar").read_text(encoding="utf-8"), "saved")
 
 
 if __name__ == "__main__":

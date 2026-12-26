@@ -2,10 +2,12 @@ package org.scholarflow.web.application;
 
 import java.sql.SQLException;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import org.scholarflow.auth.api.SessionGrant;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -89,27 +91,57 @@ public class WriteReceipts {
             Function<String, Result> perform) {
         Principal verified = Objects.requireNonNull(authorize.get());
         String principal = fingerprints.principal(verified);
-        String digest = fingerprints.digest(request, content);
-        String businessKey = principal + ":" + request.operation() + ":" + request.key();
+        var stored = begin(principal, request, content);
+        if (stored.isPresent()) {
+            if (request.operation().equals("register")
+                    || request.path().equals("/api/v1/registrations")) throw registrationConflict();
+            return new Outcome(request.requestId(), stored.get(), true);
+        }
+        if (request.expectedVersion() != null
+                && request.expectedVersion() != readVersion(lockAndReadVersion))
+            throw new Conflict("对象版本已变化，请重新读取后提交");
+        Result result = Objects.requireNonNull(perform.apply(businessKey(principal, request)));
+        receipts.finish(principal, request, result);
+        return new Outcome(request.requestId(), result, false);
+    }
 
-        if (!receipts.tryLock(businessKey)) throw new Conflict("请求正在办理，请稍后查询");
+    /** 首次注册只把账号编号保存为回执，原始会话凭据仅在事务成功后交给 HTTP 层。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public SessionGrant register(
+            UUID requestId,
+            UUID key,
+            Principal actor,
+            RequestFingerprint.Content content,
+            Supplier<SessionGrant> create) {
+        var request =
+                new Request(requestId, key, "register", "POST", "/api/v1/registrations", null);
+        String principal = fingerprints.principal(actor);
+        if (begin(principal, request, content).isPresent()) throw registrationConflict();
+        SessionGrant grant = create.get();
+        receipts.finish(principal, request, new Result(201, grant.account().id()));
+        return grant;
+    }
+
+    private static Conflict registrationConflict() {
+        return new Conflict("注册已完成，请检查当前会话或使用原账号登录");
+    }
+
+    private static String businessKey(String principal, Request request) {
+        return principal + ":" + request.operation() + ":" + request.key();
+    }
+
+    private Optional<Result> begin(
+            String principal, Request request, RequestFingerprint.Content content) {
+        String digest = fingerprints.digest(request, content);
+        if (!receipts.tryLock(businessKey(principal, request))) throw new Conflict("请求正在办理，请稍后查询");
         var stored = receipts.find(principal, request);
         if (stored.isPresent()) {
             var entry = stored.get();
             if (!entry.digest().equals(digest)) throw new Conflict("同一请求键对应的内容不一致");
-            if (request.operation().equals("register")
-                    || request.path().equals("/api/v1/registrations"))
-                throw new Conflict("注册已完成，请检查当前会话或使用原账号登录");
-            return new Outcome(request.requestId(), entry.result(), true);
+            return Optional.of(entry.result());
         }
-
         receipts.begin(principal, request, digest);
-        if (request.expectedVersion() != null
-                && request.expectedVersion() != readVersion(lockAndReadVersion))
-            throw new Conflict("对象版本已变化，请重新读取后提交");
-        Result result = Objects.requireNonNull(perform.apply(businessKey));
-        receipts.finish(principal, request, result);
-        return new Outcome(request.requestId(), result, false);
+        return Optional.empty();
     }
 
     private static long readVersion(LongSupplier lockAndReadVersion) {

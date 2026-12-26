@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.scholarflow.auth.api.Account;
 import org.scholarflow.auth.api.Accounts;
 import org.scholarflow.auth.api.LoginNameTakenException;
+import org.scholarflow.auth.api.ResearcherProfile;
 import org.scholarflow.auth.api.Sessions;
 import org.scholarflow.auth.application.AccountService;
 import org.scholarflow.auth.application.Passwords;
@@ -155,6 +156,28 @@ class AccountPersistenceTest {
         assertThatThrownBy(() -> service.createResearcher(name, "example-password"))
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThat(accounts.findByLoginName(name)).isEmpty();
+    }
+
+    @Test
+    void failedFirstSessionRollsBackNewCredentialsAndAccount() {
+        // T-31：在独立测试库中仅禁止新的会话写入，验证认证服务自身的事务。
+        String name = name();
+        jdbc.sql(
+                        "ALTER TABLE scholar.access_session ADD CONSTRAINT test_no_session CHECK (false) NOT VALID")
+                .update();
+        try {
+            assertThatThrownBy(
+                            () ->
+                                    sessions.register(
+                                            name,
+                                            "example-password",
+                                            new ResearcherProfile(null, null, null),
+                                            false))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+            assertThat(accounts.findByLoginName(name)).isEmpty();
+        } finally {
+            jdbc.sql("ALTER TABLE scholar.access_session DROP CONSTRAINT test_no_session").update();
+        }
     }
 
     @Test

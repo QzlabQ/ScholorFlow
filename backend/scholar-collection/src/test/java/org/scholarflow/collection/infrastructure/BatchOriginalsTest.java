@@ -84,6 +84,20 @@ class BatchOriginalsTest {
     }
 
     @Test
+    void progressObjectsDoNotExposeResumeTokens() {
+        var id = UUID.randomUUID();
+        var lease =
+                new TaskLeases.Lease(
+                        UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "private-start");
+        var batch =
+                new BatchCommits.Batch(lease, id, 1, lease.checkpoint(), "private-next", List.of());
+        var receipt = new BatchCommits.Committed(id, 1, batch.next());
+        assertThat(lease.toString()).doesNotContain("private", lease.leaseId().toString());
+        assertThat(batch.toString()).doesNotContain("private");
+        assertThat(receipt.toString()).doesNotContain("private");
+    }
+
+    @Test
     void refusesAmbiguousPayloadWithoutIncludingItsContents() {
         for (String text : new String[] {"", "{\"private\":1,\"private\":2}", "{} {}", "private"}) {
             assertThatThrownBy(() -> digest(text))

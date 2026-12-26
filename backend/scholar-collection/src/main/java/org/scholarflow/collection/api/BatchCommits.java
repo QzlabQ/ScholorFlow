@@ -70,4 +70,7 @@ public interface BatchCommits {
     Committed commit(Batch batch) throws IOException;
 
     Optional<Committed> find(Lease lease, int number, String start);
+
+    /** 重新领取时查询最后一次提交，同时取得已确认的位置和批次序号。 */
+    Optional<Committed> latest(Lease lease);
 }

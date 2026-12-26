@@ -1,9 +1,10 @@
 package org.scholarflow.collection.infrastructure;
 
 import java.io.IOException;
-import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -47,20 +48,21 @@ public final class JdbcBatchCommits implements BatchCommits {
         this.audit = audit;
     }
 
-    private void beforeStorage(Lease lease) {
+    private void checkActive(Lease lease) {
         if (TransactionSynchronizationManager.isActualTransactionActive())
-            throw new IllegalStateException("原件读写须在批次事务外执行");
+            throw new IllegalStateException("请在批次事务外调用采集接口");
         if (Thread.currentThread().isInterrupted() || !leases.active(lease)) throw new Conflict();
     }
 
     @Override
     public ObjectReference saveOriginal(Lease lease, byte[] payload) throws IOException {
-        beforeStorage(lease);
+        checkActive(lease);
         return originals.save(lease.sourceId(), payload);
     }
 
     @Override
     public Optional<Committed> find(Lease lease, int number, String start) {
+        checkActive(lease);
         return jdbc.sql(
                         """
                 SELECT id,start_position,next_position FROM processing_batch
@@ -80,25 +82,47 @@ public final class JdbcBatchCommits implements BatchCommits {
     }
 
     @Override
+    public Optional<Committed> latest(Lease lease) {
+        checkActive(lease);
+        return lastBatch(lease);
+    }
+
+    private Optional<Committed> lastBatch(Lease lease) {
+        return jdbc.sql(
+                        """
+                SELECT id,batch_no,next_position FROM processing_batch
+                WHERE task_id=? AND source_id=? ORDER BY batch_no DESC LIMIT 1
+                """)
+                .params(lease.taskId(), lease.sourceId())
+                .query(
+                        (rs, n) ->
+                                new Committed(
+                                        rs.getObject("id", UUID.class),
+                                        rs.getInt("batch_no"),
+                                        rs.getString("next_position")))
+                .optional();
+    }
+
+    @Override
     public Committed commit(Batch batch) throws IOException {
-        beforeStorage(batch.lease());
-        var digests = new ArrayList<String>(batch.rows().size());
+        checkActive(batch.lease());
+        var digests = new HashMap<ObjectReference, String>();
         for (Row row : batch.rows()) {
             if (Thread.currentThread().isInterrupted()) throw new Conflict();
-            digests.add(originals.verify(batch.lease().sourceId(), row));
+            var ref = row.result().rawRecordRef();
+            if (digests.containsKey(ref)) continue;
+            String digest = originals.verify(batch.lease().sourceId(), row);
+            // 拒绝行可能未经 JSON 解析，不能用它替代正常行的内容检查。
+            if (digest != null) digests.put(ref, digest);
         }
         return transaction.execute(status -> persist(batch, digests));
     }
 
-    private Committed persist(Batch batch, List<String> digests) {
+    private Committed persist(Batch batch, Map<ObjectReference, String> digests) {
         Lease lease = batch.lease();
         if (!leases.lockForBatch(lease, batch.start())) throw new Conflict();
         // 起点可能为空或重复，例如读到空页。仍须检查批次序号，避免重放已提交的页。
-        int previous =
-                jdbc.sql("SELECT coalesce(max(batch_no),0) FROM processing_batch WHERE task_id=?")
-                        .param(lease.taskId())
-                        .query(Integer.class)
-                        .single();
+        int previous = lastBatch(lease).map(Committed::number).orElse(0);
         if (batch.number() != previous + 1) throw new Conflict();
         String name =
                 jdbc.sql("SELECT source_name FROM data_source WHERE id=?")
@@ -124,11 +148,10 @@ public final class JdbcBatchCommits implements BatchCommits {
                         UUID.randomUUID(),
                         "1.0",
                         Optional.of(new Operator.SystemActor("collection")));
-        for (int i = 0; i < batch.rows().size(); i++) {
-            Row row = batch.rows().get(i);
+        for (Row row : batch.rows()) {
             if (row.source() != null && !name.equals(row.source().sourceName()))
                 throw new IllegalArgumentException("原件所属来源与任务不符");
-            writeEntry(request, lease.sourceId(), row, digests.get(i));
+            writeEntry(request, lease.sourceId(), row, digests.get(row.result().rawRecordRef()));
         }
         audit.record(
                 new AuditTrail.Context(request, "batch_committed", null, batch.batchId(), null),
@@ -161,6 +184,8 @@ public final class JdbcBatchCommits implements BatchCommits {
                                 case DUPLICATE -> Status.DUPLICATE;
                                 case REVISION_PENDING -> Status.HELD;
                             };
+                } else if (status == Status.DUPLICATE && writer.holdRevision(request, result)) {
+                    status = Status.HELD;
                 }
             }
         }
@@ -208,8 +233,6 @@ public final class JdbcBatchCommits implements BatchCommits {
         var source = row.source();
         var normalized = row.result().normalizedRecord();
         UUID id = normalized == null ? UUID.randomUUID() : normalized.recordId();
-        if (source.sourceUrl().getRawUserInfo() != null)
-            throw new IllegalArgumentException("原件网址含身份信息");
         jdbc.sql(
                         """
                 INSERT INTO source_record(id,source_id,source_record_id,source_url,collected_at,last_seen_at,

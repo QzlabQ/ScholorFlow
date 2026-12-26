@@ -5,7 +5,12 @@ import java.util.UUID;
 
 /** 采集执行权。每次重新领取都会分配新的执行编号。 */
 public interface TaskLeases {
-    record Lease(UUID taskId, UUID sourceId, UUID leaseId, String checkpoint) {}
+    record Lease(UUID taskId, UUID sourceId, UUID leaseId, String checkpoint) {
+        @Override
+        public String toString() {
+            return "Lease[taskId=" + taskId + ", sourceId=" + sourceId + "]";
+        }
+    }
 
     enum FailureKind {
         NETWORK,

@@ -168,6 +168,7 @@ class BatchCommitsIT {
         var original = save(ORIGINAL);
         var first = new Batch(lease, a, 1, null, "page-2", List.of(paper(a, 1, original)));
         assertThat(commits.find(lease, 1, null)).isEmpty();
+        assertThat(commits.latest(lease)).isEmpty();
         var receipt = commits.commit(first);
         assertThat(commits.find(lease, 1, null)).contains(receipt);
         assertThatThrownBy(() -> commits.find(lease, 1, "wrong")).isInstanceOf(Conflict.class);
@@ -224,6 +225,83 @@ class BatchCommitsIT {
     }
 
     @Test
+    void changedPayloadWithinOnePageIsHeldEvenWhenCleanerFlagsTheNumberAsRepeated()
+            throws Exception {
+        var batch = UUID.randomUUID();
+        var inputs =
+                List.of(
+                        input(1, "001", "First", "https://source.invalid/1"),
+                        input(2, "001", "Revised", "https://source.invalid/1"),
+                        input(3, "001", "Revised", "https://source.invalid/1"),
+                        input(4, null, "Unnumbered", "https://source.invalid/2"),
+                        input(5, null, "Unnumbered", "https://source.invalid/3"));
+        var cleaned =
+                app.getBean(RecordCleaner.class)
+                        .clean(new CleaningBatch(lease.taskId(), batch, "clean-v1", inputs));
+        assertThat(cleaned)
+                .extracting(ProcessingResult::status)
+                .containsExactly(
+                        Status.ACCEPTED,
+                        Status.DUPLICATE,
+                        Status.DUPLICATE,
+                        Status.ACCEPTED,
+                        Status.DUPLICATE);
+        commits.commit(
+                new Batch(lease, batch, 1, null, "end", cleaned.stream().map(Row::new).toList()));
+        assertThat(outcomes())
+                .containsExactly("accepted", "held", "duplicate", "accepted", "duplicate");
+        assertThat(db.sql("SELECT title FROM achievement").query(String.class).list())
+                .containsExactlyInAnyOrder("First", "Unnumbered");
+        assertThat(
+                        db.sql("SELECT count(*) FROM audit_log WHERE action='revision_pending'")
+                                .query(Integer.class)
+                                .single())
+                .isOne();
+        assertThat(
+                        db.sql("SELECT match_input->>'title' FROM source_record WHERE raw_ref=?")
+                                .param(inputs.get(1).rawRecordRef().key())
+                                .query(String.class)
+                                .single())
+                .isEqualTo("Revised");
+    }
+
+    private CleaningRow input(int no, String identifier, String title, String url)
+            throws IOException {
+        var source = new RawRecord.Source("fixture", url, NOW, "sample", identifier);
+        var raw =
+                new RawRecord(
+                        UUID.randomUUID(),
+                        source,
+                        "paper",
+                        title,
+                        "2025",
+                        List.of(),
+                        List.of(new RawRecord.Author("Lin", null, List.of())),
+                        List.of(),
+                        List.of(),
+                        0);
+        return new CleaningRow(
+                no, save("{\"title\":\"" + title + "\",\"url\":\"" + url + "\"}"), raw);
+    }
+
+    @Test
+    void invalidSourceOnlyRejectsItsOwnRowAndValidMixedCaseSchemeIsPreserved() throws Exception {
+        var batch = UUID.randomUUID();
+        var inputs =
+                List.of(
+                        input(1, "001", "Bad", "https://user@source.invalid/1"),
+                        input(2, "002", "Valid", "HTTPS://source.invalid/CaseSensitive"));
+        var cleaned =
+                app.getBean(RecordCleaner.class)
+                        .clean(new CleaningBatch(lease.taskId(), batch, "clean-v1", inputs));
+        commits.commit(
+                new Batch(lease, batch, 1, null, "end", cleaned.stream().map(Row::new).toList()));
+        assertThat(outcomes()).containsExactly("rejected", "accepted");
+        assertThat(db.sql("SELECT source_url FROM source_record").query(String.class).single())
+                .isEqualTo("https://source.invalid/CaseSensitive");
+    }
+
+    @Test
     void t03KeepsBadRowsTraceableAndCanConfirmAnEmptyPage() throws Exception {
         UUID id = UUID.randomUUID();
         var rows = new ArrayList<Row>();
@@ -274,35 +352,57 @@ class BatchCommitsIT {
         assertThat(db.sql("SELECT warning_count FROM task_progress").query(Integer.class).single())
                 .isOne();
         var empty = new Batch(lease, UUID.randomUUID(), 2, "end", "end", List.of());
-        commits.commit(empty);
+        var confirmed = commits.commit(empty);
+        assertThat(commits.latest(lease)).contains(confirmed);
         assertThatThrownBy(() -> commits.commit(empty)).isInstanceOf(Conflict.class);
         assertThat(count("processing_batch")).isEqualTo(2);
         assertThat(leases.complete(lease)).isTrue();
     }
 
+    private WorkWriter afterSave(java.util.function.Consumer<WorkWriter.Saved> action) {
+        var wrapper = mock(WorkWriter.class, org.mockito.AdditionalAnswers.delegatesTo(writer));
+        doAnswer(
+                        invocation -> {
+                            var result =
+                                    writer.save(
+                                            invocation.getArgument(0), invocation.getArgument(1));
+                            action.accept(result);
+                            return result;
+                        })
+                .when(wrapper)
+                .save(any(), any());
+        return wrapper;
+    }
+
     // 只有获准公开的变更才有同步事项。测试替身在同一事务内模拟已批准的公开变更。
     private WorkWriter publishing() {
-        return (request, row) -> {
-            var result = writer.save(request, row);
-            db.sql(
-                            """
+        return afterSave(
+                result -> {
+                    db.sql(
+                                    """
                     UPDATE achievement SET review_status='reviewed',visibility='public',
                         record_version=record_version+1 WHERE id=?
                     """)
-                    .param(result.achievementId())
-                    .update();
-            return result;
-        };
+                            .param(result.achievementId())
+                            .update();
+                });
     }
 
     @Test
     void t11IndexFailureDoesNotRewindTwoCommittedPages() throws Exception {
-        var published = using(storage, publishing(), audit);
+        var reads = mock(ObjectStorage.class, org.mockito.AdditionalAnswers.delegatesTo(storage));
+        var published = using(reads, publishing(), audit);
         var ref = save(ORIGINAL);
+        var other = save("{\"title\":\"Another\"}");
         for (int number = 1; number <= 2; number++) {
             UUID batch = UUID.randomUUID();
             var rows = new ArrayList<Row>();
-            for (int i = 1; i <= (number == 1 ? 100 : 80); i++) rows.add(paper(batch, i, ref));
+            for (int i = 1; i <= (number == 1 ? 100 : 80); i++) {
+                rows.add(
+                        number == 2 && i == 80
+                                ? paper(batch, i, other, "002", "Another", NOW)
+                                : paper(batch, i, ref));
+            }
             published.commit(
                     new Batch(
                             lease,
@@ -312,7 +412,18 @@ class BatchCommitsIT {
                             number == 1 ? "p2" : "end",
                             rows));
         }
-        assertThat(count("index_task")).isOne();
+        verify(reads, times(2)).open(ref);
+        verify(reads).open(other);
+        assertThat(count("index_task")).isEqualTo(2);
+        assertThat(
+                        db.sql(
+                                        """
+                UPDATE index_task SET state='done',attempts=1 WHERE update_id IN (
+                    SELECT u.id FROM update_record u JOIN processing_batch b ON b.id=u.batch_id
+                    WHERE b.batch_no=1)
+                """)
+                                .update())
+                .isOne();
         assertThat(
                         db.sql(
                                         "UPDATE index_task SET state='failed',attempts=1,last_error='fixture' WHERE state='pending'")
@@ -332,7 +443,51 @@ class BatchCommitsIT {
                 .isOne();
         assertThat(leases.complete(lease)).isTrue();
         assertThat(count("processing_entry")).isEqualTo(180);
+        assertThat(count("achievement")).isEqualTo(2);
+        assertThat(
+                        db.sql("SELECT attempts FROM index_task ORDER BY attempts")
+                                .query(Integer.class)
+                                .list())
+                .containsExactly(1, 2);
+    }
+
+    @Test
+    void laterRowFailureRollsBackLastSeenTimeAndNewRecordsTogether() throws Exception {
+        var ref = save(ORIGINAL);
+        var first = UUID.randomUUID();
+        commits.commit(new Batch(lease, first, 1, null, "p2", List.of(paper(first, 1, ref))));
+        var batch = UUID.randomUUID();
+        var wrong =
+                new Row(
+                        new ProcessingResult(
+                                new ProcessingResult.Location(lease.taskId(), batch, 3),
+                                Status.HELD,
+                                null,
+                                List.of(),
+                                List.of(),
+                                save("{\"type\":\"other\"}"),
+                                "clean-v1"),
+                        new SourceMetadata(
+                                "different",
+                                URI.create("https://other.invalid"),
+                                NOW,
+                                "sample",
+                                Optional.empty()));
+        var rows =
+                List.of(
+                        paper(batch, 1, ref, "001", "Test", NOW.plusSeconds(60)),
+                        paper(batch, 2, save("{\"title\":\"New\"}"), "002", "New", NOW),
+                        wrong);
+        assertThatThrownBy(() -> commits.commit(new Batch(lease, batch, 2, "p2", "p3", rows)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(checkpoint()).isEqualTo("p2");
+        assertThat(outcomes()).containsExactly("accepted");
         assertThat(count("achievement")).isOne();
+        assertThat(
+                        db.sql("SELECT last_seen_at=collected_at FROM source_record")
+                                .query(Boolean.class)
+                                .single())
+                .isTrue();
     }
 
     @Test
@@ -417,22 +572,21 @@ class BatchCommitsIT {
         var id = UUID.randomUUID();
         var batch = new Batch(lease, id, 1, null, "next", List.of(paper(id, 1, save(ORIGINAL))));
         WorkWriter expired =
-                (request, row) -> {
-                    var result = writer.save(request, row);
-                    db.sql(
-                                    "UPDATE collection_task SET lease_until=clock_timestamp()+interval '100 milliseconds'")
-                            .update();
-                    // 过期时间刚在当前事务中调整，换连接只能读到提交前的旧值。
-                    await().pollInSameThread()
-                            .atMost(Duration.ofSeconds(4))
-                            .until(
-                                    () ->
-                                            db.sql(
-                                                            "SELECT lease_until<=clock_timestamp() FROM collection_task")
-                                                    .query(Boolean.class)
-                                                    .single());
-                    return result;
-                };
+                afterSave(
+                        result -> {
+                            db.sql(
+                                            "UPDATE collection_task SET lease_until=clock_timestamp()+interval '100 milliseconds'")
+                                    .update();
+                            // 过期时间刚在当前事务中调整，换连接只能读到提交前的旧值。
+                            await().pollInSameThread()
+                                    .atMost(Duration.ofSeconds(4))
+                                    .until(
+                                            () ->
+                                                    db.sql(
+                                                                    "SELECT lease_until<=clock_timestamp() FROM collection_task")
+                                                            .query(Boolean.class)
+                                                            .single());
+                        });
         assertThatThrownBy(() -> using(storage, expired, audit).commit(batch))
                 .isInstanceOf(DataAccessException.class)
                 .rootCause()
@@ -467,10 +621,14 @@ class BatchCommitsIT {
                 .update();
         var successor = leases.claim().orElseThrow();
         assertThat(successor.checkpoint()).isEqualTo("p2");
+        assertThatThrownBy(() -> commits.latest(lease)).isInstanceOf(Conflict.class);
+        assertThatThrownBy(() -> commits.find(lease, 1, null)).isInstanceOf(Conflict.class);
+        var previous = commits.latest(successor).orElseThrow();
+        assertThat(previous).isEqualTo(first);
         assertThat(commits.find(successor, 1, null)).contains(first);
         assertThatThrownBy(() -> commits.commit(stale)).isInstanceOf(Conflict.class);
         assertThat(commits.find(successor, 2, "p2")).isEmpty();
-        commits.commit(new Batch(successor, b, 2, successor.checkpoint(), "p3", rows));
+        commits.commit(new Batch(successor, b, previous.number() + 1, previous.next(), "p3", rows));
         assertThat(checkpoint()).isEqualTo("p3");
         assertThat(outcomes()).containsExactly("accepted", "duplicate");
         assertThat(count("update_record")).isOne();

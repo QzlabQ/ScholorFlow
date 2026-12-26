@@ -1,0 +1,468 @@
+package org.scholarflow.web.http;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+
+import jakarta.servlet.http.Cookie;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+import org.scholarflow.auth.api.Account;
+import org.scholarflow.auth.api.Accounts;
+import org.scholarflow.auth.api.SessionGrant;
+import org.scholarflow.auth.api.Sessions;
+import org.scholarflow.collection.api.TaskLeases;
+import org.scholarflow.collection.infrastructure.JdbcTaskLeases;
+import org.scholarflow.common.api.AuditTrail;
+import org.scholarflow.common.testing.RoleDatabase;
+import org.scholarflow.web.WebApplication;
+import org.scholarflow.web.security.CsrfTokens;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+@Timeout(90)
+class SourcesIT {
+    private static final String BASE = "https://localhost:443";
+    private static final String ORIGIN = "https://localhost";
+
+    private record ClientSession(Cookie cookie, String csrfToken) {}
+
+    private MockMvc mvc;
+    private ObjectMapper mapper;
+
+    @Test
+    void managesSourcesVersionsPermissionsAndRevocation(@TempDir Path storage) throws Exception {
+        try (var db = new RoleDatabase();
+                var app = db.start(WebApplication.class, storage, RoleDatabase.Role.WEB);
+                var workerConn = db.openConnection(RoleDatabase.Role.WORKER)) {
+            mvc =
+                    MockMvcBuilders.webAppContextSetup((WebApplicationContext) app)
+                            .addFilters(app.getBean(ApiFilter.class))
+                            .build();
+            mapper = app.getBean(ObjectMapper.class);
+            var accounts = app.getBean(Accounts.class);
+            var sessions = app.getBean(Sessions.class);
+            var csrf = app.getBean(CsrfTokens.class);
+            var jdbc = app.getBean(JdbcClient.class);
+
+            ClientSession researcher =
+                    createAccountSession(
+                            jdbc, accounts, sessions, csrf, "researcher_src", "researcher");
+            ClientSession collector =
+                    createAccountSession(
+                            jdbc, accounts, sessions, csrf, "collector_src", "collector");
+            ClientSession admin =
+                    createAccountSession(jdbc, accounts, sessions, csrf, "admin_src", "admin");
+
+            Map<String, Object> d01 =
+                    sourcePayload(
+                            "D01 OpenAlex",
+                            "https://api.openalex.org/works",
+                            "CC0 书目元数据",
+                            true,
+                            1000,
+                            "2026-12-26T00:00:00Z");
+            Map<String, Object> d02 =
+                    sourcePayload(
+                            "D02 DBLP",
+                            "文件导入，快照 DOI 10.4230/dblp.xml.2024-11-04",
+                            "仅核实该快照的 CC0 书目",
+                            false,
+                            1500,
+                            null);
+
+            // 未登录 401，普通科研人员 403，采集员仅可读不可写
+            assertThat(performGet("/api/v1/sources", null).getStatus()).isEqualTo(401);
+            assertThat(performGet("/api/v1/sources", researcher).getStatus()).isEqualTo(403);
+            assertThat(
+                            performWrite(
+                                            "POST",
+                                            "/api/v1/sources",
+                                            researcher,
+                                            UUID.randomUUID(),
+                                            d01)
+                                    .getStatus())
+                    .isEqualTo(403);
+            assertThat(
+                            performWrite(
+                                            "POST",
+                                            "/api/v1/sources",
+                                            collector,
+                                            UUID.randomUUID(),
+                                            d01)
+                                    .getStatus())
+                    .isEqualTo(403);
+
+            // 管理员新增 D01（启用）与 D02（文件导入、停用）
+            UUID addKey = UUID.randomUUID();
+            var createdResp = performWrite("POST", "/api/v1/sources", admin, addKey, d01);
+            assertThat(createdResp.getStatus()).isEqualTo(201);
+            JsonNode created = readJson(createdResp);
+            String sourceId = created.at("/source/source_id").asString();
+            assertThat(createdResp.getHeader("Location")).isEqualTo("/api/v1/sources/" + sourceId);
+            assertThat(created.at("/source/config_version").asString()).isEqualTo("1");
+            assertThat(created.at("/source/enabled").booleanValue()).isTrue();
+            assertThat(created.at("/source/verified_at").asString()).isNotBlank();
+
+            var createdD02Resp =
+                    performWrite("POST", "/api/v1/sources", admin, UUID.randomUUID(), d02);
+            assertThat(createdD02Resp.getStatus()).isEqualTo(201);
+            JsonNode createdD02 = readJson(createdD02Resp);
+            assertThat(createdD02.at("/source/enabled").booleanValue()).isFalse();
+            assertThat(createdD02.get("source").has("verified_at")).isFalse();
+
+            // 重复名称返回 409
+            assertThat(
+                            performWrite("POST", "/api/v1/sources", admin, UUID.randomUUID(), d01)
+                                    .getStatus())
+                    .isEqualTo(409);
+
+            // 参数校验：非法协议、内嵌密钥、启用缺核验时间、间隔不足、未知属性、类型错误
+            assertBadRequest(
+                    admin,
+                    sourcePayload("Bad1", "http://api.example.com", "CC0", false, 1000, null));
+            assertBadRequest(
+                    admin,
+                    sourcePayload("Bad2", "https://u:p@api.example.com", "CC0", false, 1000, null));
+            assertBadRequest(
+                    admin,
+                    sourcePayload(
+                            "Bad3",
+                            "https://api.example.com?api_key=xyz",
+                            "CC0",
+                            false,
+                            1000,
+                            null));
+            assertBadRequest(
+                    admin,
+                    sourcePayload("Bad4", "https://api.example.com", "CC0", true, 1000, null));
+            assertBadRequest(
+                    admin,
+                    sourcePayload("Bad5", "https://api.example.com", "CC0", false, 999, null));
+            assertBadRequest(
+                    admin,
+                    sourcePayload("Bad6", "https://api.example.com", "  ", false, 1000, null));
+            var withExtra = new LinkedHashMap<>(d02);
+            withExtra.put("source_name", "BadExtra");
+            withExtra.put("extra", "nope");
+            assertBadRequest(admin, withExtra);
+            var badType = new LinkedHashMap<>(d02);
+            badType.put("source_name", "BadType");
+            badType.put("min_interval_ms", "1000");
+            assertBadRequest(admin, badType);
+            var nullVerified = new LinkedHashMap<>(d02);
+            nullVerified.put("source_name", "BadNull");
+            nullVerified.put("verified_at", null);
+            assertBadRequest(admin, nullVerified);
+
+            // 采集员可以查询列表、筛选和详情，但不能替换
+            var listAll = readJson(performGet("/api/v1/sources?page=1&page_size=1", collector));
+            assertThat(listAll.get("total").longValue()).isEqualTo(2);
+            assertThat(listAll.get("has_next").booleanValue()).isTrue();
+            assertThat(listAll.at("/items/0/source_name").asString()).isEqualTo("D01 OpenAlex");
+
+            var listEnabled = readJson(performGet("/api/v1/sources?enabled=true", collector));
+            assertThat(listEnabled.get("total").longValue()).isEqualTo(1);
+            assertThat(listEnabled.at("/items/0/source_id").asString()).isEqualTo(sourceId);
+
+            var beyondEnd = readJson(performGet("/api/v1/sources?page=5&page_size=20", collector));
+            assertThat(beyondEnd.get("items").size()).isZero();
+            assertThat(beyondEnd.get("has_next").booleanValue()).isFalse();
+
+            for (String invalidQuery :
+                    List.of(
+                            "/api/v1/sources?enabled=yes",
+                            "/api/v1/sources?page=0",
+                            "/api/v1/sources?page_size=101",
+                            "/api/v1/sources?unknown=1",
+                            "/api/v1/sources?enabled=true&enabled=false",
+                            "/api/v1/sources/not-a-uuid")) {
+                assertThat(performGet(invalidQuery, collector).getStatus())
+                        .as(invalidQuery)
+                        .isEqualTo(400);
+            }
+            assertThat(performGet("/api/v1/sources/" + UUID.randomUUID(), collector).getStatus())
+                    .isEqualTo(404);
+
+            // 模拟历史遗留含凭据地址，getSource 必须隐藏凭据
+            UUID legacyId =
+                    jdbc.sql(
+                                    """
+                                    INSERT INTO data_source(source_name, endpoint, license_note, enabled, min_interval_ms, config_version)
+                                    VALUES ('Legacy', 'https://u:p@legacy.example.com/works?token=secretValue', 'legacy', false, 1000, '1')
+                                    RETURNING id
+                                    """)
+                            .query(UUID.class)
+                            .single();
+            var legacy = readJson(performGet("/api/v1/sources/" + legacyId, collector));
+            assertThat(legacy.at("/source/endpoint").asString())
+                    .isEqualTo("https://legacy.example.com/works?token=***");
+
+            // T-25：基于 D01 v1 创建运行中任务，再由管理员通过 replaceSource 停用（v2）
+            var workerDs = new SingleConnectionDataSource(workerConn, true);
+            var workerJdbc = JdbcClient.create(workerDs);
+            var workerLeases =
+                    new JdbcTaskLeases(
+                            workerJdbc,
+                            new DataSourceTransactionManager(workerDs),
+                            new NoOpAudit(),
+                            2);
+            UUID taskId =
+                    jdbc.sql(
+                                    """
+                                    INSERT INTO collection_task(source_id, name, mode, scope, config_version, request_key, state, scheduled_at)
+                                    VALUES (?, 't25-task', 'full', '{"year_from":2024}'::jsonb, '1', ?, 'queued', clock_timestamp()-interval '1 second')
+                                    RETURNING id
+                                    """)
+                            .params(UUID.fromString(sourceId), UUID.randomUUID().toString())
+                            .query(UUID.class)
+                            .single();
+            TaskLeases.Lease lease = workerLeases.claim().orElseThrow();
+            assertThat(lease.taskId()).isEqualTo(taskId);
+            assertThat(workerLeases.active(lease)).isTrue();
+
+            var revokeBody =
+                    editPayload(
+                            "1",
+                            "D01 OpenAlex",
+                            "https://api.openalex.org/works",
+                            "许可撤回，暂停采集",
+                            false,
+                            2000,
+                            "2026-12-26T00:00:00Z");
+            assertThat(
+                            performWrite(
+                                            "PUT",
+                                            "/api/v1/sources/" + sourceId,
+                                            collector,
+                                            UUID.randomUUID(),
+                                            revokeBody)
+                                    .getStatus())
+                    .isEqualTo(403);
+            UUID replaceKey = UUID.randomUUID();
+            var revokedResp =
+                    performWrite(
+                            "PUT", "/api/v1/sources/" + sourceId, admin, replaceKey, revokeBody);
+            assertThat(revokedResp.getStatus()).isEqualTo(200);
+            JsonNode revoked = readJson(revokedResp);
+            assertThat(revoked.at("/source/config_version").asString()).isEqualTo("2");
+            assertThat(revoked.at("/source/enabled").booleanValue()).isFalse();
+            assertThat(revoked.at("/source/min_interval_ms").intValue()).isEqualTo(2000);
+
+            // 旧版本冲突 409、不存在来源 404
+            assertThat(
+                            performWrite(
+                                            "PUT",
+                                            "/api/v1/sources/" + sourceId,
+                                            admin,
+                                            UUID.randomUUID(),
+                                            revokeBody)
+                                    .getStatus())
+                    .isEqualTo(409);
+            assertThat(
+                            performWrite(
+                                            "PUT",
+                                            "/api/v1/sources/" + UUID.randomUUID(),
+                                            admin,
+                                            UUID.randomUUID(),
+                                            revokeBody)
+                                    .getStatus())
+                    .isEqualTo(404);
+
+            // 后台续期与活动检查必须立刻停用该任务，记录 SOURCE_NOT_APPROVED
+            assertThat(workerLeases.active(lease)).isFalse();
+            assertThat(workerLeases.renew(lease)).isFalse();
+            assertThat(
+                            workerJdbc
+                                    .sql("SELECT state FROM collection_task WHERE id=?")
+                                    .param(taskId)
+                                    .query(String.class)
+                                    .single())
+                    .isEqualTo("stopped");
+            assertThat(
+                            workerJdbc
+                                    .sql("SELECT error_code FROM task_attempt WHERE task_id=?")
+                                    .param(taskId)
+                                    .query(String.class)
+                                    .single())
+                    .isEqualTo("SOURCE_NOT_APPROVED");
+
+            // 幂等重放：addSource 返回最初的 v1，replaceSource 返回最初的 v2，同键异体返回 409
+            var reAdd = performWrite("POST", "/api/v1/sources", admin, addKey, d01);
+            assertThat(reAdd.getStatus()).isEqualTo(201);
+            assertThat(readJson(reAdd).at("/source/config_version").asString()).isEqualTo("1");
+            assertThat(readJson(reAdd).at("/source/enabled").booleanValue()).isTrue();
+
+            var reReplace =
+                    performWrite(
+                            "PUT", "/api/v1/sources/" + sourceId, admin, replaceKey, revokeBody);
+            assertThat(reReplace.getStatus()).isEqualTo(200);
+            assertThat(readJson(reReplace).at("/source/config_version").asString()).isEqualTo("2");
+
+            assertThat(performWrite("POST", "/api/v1/sources", admin, addKey, d02).getStatus())
+                    .isEqualTo(409);
+
+            // 再次替换产生 v3，旧版本 v1 与 v2 在 source_config 中保持不可变
+            var reEnable =
+                    editPayload(
+                            "2",
+                            "D01 OpenAlex",
+                            "https://api.openalex.org/works",
+                            "重新核实 CC0 许可",
+                            true,
+                            1000,
+                            "2026-12-26T08:00:00Z");
+            var v3 =
+                    readJson(
+                            performWrite(
+                                    "PUT",
+                                    "/api/v1/sources/" + sourceId,
+                                    admin,
+                                    UUID.randomUUID(),
+                                    reEnable));
+            assertThat(v3.at("/source/config_version").asString()).isEqualTo("3");
+            assertThat(
+                            jdbc.sql(
+                                            "SELECT config_version FROM source_config WHERE source_id=? ORDER BY config_version")
+                                    .param(UUID.fromString(sourceId))
+                                    .query(String.class)
+                                    .list())
+                    .containsExactly("1", "2", "3");
+            assertThatThrownBy(
+                            () ->
+                                    jdbc.sql(
+                                                    "UPDATE source_config SET config_version='x' WHERE source_id=?")
+                                            .param(UUID.fromString(sourceId))
+                                            .update())
+                    .isInstanceOf(RuntimeException.class);
+            assertThat(
+                            jdbc.sql(
+                                            "SELECT action FROM audit_log WHERE object_type='data_source' AND object_id=? ORDER BY created_at")
+                                    .param(UUID.fromString(sourceId))
+                                    .query(String.class)
+                                    .list())
+                    .containsExactly("source_created", "source_disabled", "source_replaced");
+            workerDs.destroy();
+        }
+    }
+
+    private void assertBadRequest(ClientSession admin, Map<String, Object> payload)
+            throws Exception {
+        var response = performWrite("POST", "/api/v1/sources", admin, UUID.randomUUID(), payload);
+        assertThat(response.getStatus()).as(payload.toString()).isEqualTo(400);
+        assertThat(readJson(response).get("code").asString()).isEqualTo("INVALID_INPUT");
+    }
+
+    private ClientSession createAccountSession(
+            JdbcClient jdbc,
+            Accounts accounts,
+            Sessions sessions,
+            CsrfTokens csrf,
+            String loginName,
+            String role) {
+        Account created = accounts.createResearcher(loginName, "CorrectHorse1!");
+        if (!"researcher".equals(role)) {
+            jdbc.sql("UPDATE user_account SET roles=ARRAY[?]::text[] WHERE id=?")
+                    .params(role, created.id())
+                    .update();
+        }
+        SessionGrant grant = sessions.login(loginName, "CorrectHorse1!", false);
+        assertThat(grant.account().roles()).contains(Account.Role.valueOf(role));
+        String csrfToken = csrf.issue(CsrfTokens.sessionBinding(grant.token()));
+        return new ClientSession(new Cookie(CsrfTokens.SESSION_COOKIE, grant.token()), csrfToken);
+    }
+
+    private MockHttpServletResponse performGet(String path, ClientSession session)
+            throws Exception {
+        MockHttpServletRequestBuilder request = get(BASE + path).secure(true);
+        if (session != null) request.cookie(session.cookie());
+        return mvc.perform(request).andReturn().getResponse();
+    }
+
+    private MockHttpServletResponse performWrite(
+            String method, String path, ClientSession session, UUID key, Map<String, Object> body)
+            throws Exception {
+        String json = mapper.writeValueAsString(body);
+        MockHttpServletRequestBuilder request =
+                ("PUT".equals(method) ? put(BASE + path) : post(BASE + path))
+                        .secure(true)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Origin", ORIGIN)
+                        .header("X-CSRF-Token", session.csrfToken())
+                        .header("Idempotency-Key", key.toString())
+                        .cookie(session.cookie())
+                        .content(json);
+        return mvc.perform(request).andReturn().getResponse();
+    }
+
+    private JsonNode readJson(MockHttpServletResponse response) throws Exception {
+        assertThat(response.getHeader("X-Schema-Version")).isEqualTo("1.0");
+        assertThat(response.getHeader("Cache-Control")).isEqualTo("no-store");
+        var node = mapper.readTree(response.getContentAsString());
+        assertThat(node.get("request_id").asString()).isEqualTo(response.getHeader("X-Request-Id"));
+        return node;
+    }
+
+    private static Map<String, Object> sourcePayload(
+            String name,
+            String endpoint,
+            String licenseNote,
+            boolean enabled,
+            int intervalMs,
+            String verifiedAt) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("source_name", name);
+        map.put("endpoint", endpoint);
+        map.put("license_note", licenseNote);
+        map.put("enabled", enabled);
+        map.put("min_interval_ms", intervalMs);
+        if (verifiedAt != null) map.put("verified_at", verifiedAt);
+        return map;
+    }
+
+    private static Map<String, Object> editPayload(
+            String expectedVersion,
+            String name,
+            String endpoint,
+            String licenseNote,
+            boolean enabled,
+            int intervalMs,
+            String verifiedAt) {
+        Map<String, Object> map =
+                sourcePayload(name, endpoint, licenseNote, enabled, intervalMs, verifiedAt);
+        map.put("expected_config_version", expectedVersion);
+        return map;
+    }
+
+    private static final class NoOpAudit implements AuditTrail {
+        @Override
+        public void prepareAchievement(Context context) {}
+
+        @Override
+        public UUID record(Context context, Action action) {
+            return UUID.randomUUID();
+        }
+
+        @Override
+        public UUID recordChange(Context context, Action action, Change change) {
+            return UUID.randomUUID();
+        }
+    }
+}

@@ -14,6 +14,8 @@ import org.scholarflow.notification.api.NotificationRecords;
 import org.scholarflow.notification.api.NotificationRecords.*;
 import org.scholarflow.web.application.ReadNotice;
 import org.scholarflow.web.application.RequestFingerprint;
+import org.scholarflow.web.application.ResendNotice;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import tools.jackson.databind.JsonNode;
 
@@ -22,12 +24,17 @@ import tools.jackson.databind.JsonNode;
 final class NotificationController {
     private final NotificationRecords records;
     private final ReadNotice readNotice;
+    private final ResendNotice resend;
     private final RequestFingerprint fingerprints;
 
     NotificationController(
-            NotificationRecords records, ReadNotice readNotice, RequestFingerprint fingerprints) {
+            NotificationRecords records,
+            ReadNotice readNotice,
+            RequestFingerprint fingerprints,
+            ResendNotice resend) {
         this.records = records;
         this.readNotice = readNotice;
+        this.resend = resend;
         this.fingerprints = fingerprints;
     }
 
@@ -65,6 +72,67 @@ final class NotificationController {
         return Map.of("notice", notice);
     }
 
+    @PostMapping("/notifications/{event_id}/redeliveries")
+    ResponseEntity<Map<String, Object>> resendNotice(
+            @PathVariable("event_id") String eventId,
+            @RequestHeader("Idempotency-Key") UUID key,
+            @RequestBody JsonNode body,
+            HttpServletRequest request) {
+        requireAdmin(request);
+        UUID event = uuid(eventId);
+        var number = body.path("expected_attempt_no");
+        if (!request.getParameterMap().isEmpty()
+                || !body.isObject()
+                || body.size() != 3
+                || !number.isIntegralNumber()
+                || !number.canConvertToInt()
+                || number.asInt() < 4
+                || number.asInt() >= Short.MAX_VALUE) throw invalid();
+        String channel = text(body.path("channel"), 200);
+        String reason = text(body.path("reason"), 2000);
+        var context = (RequestContext) request.getAttribute(RequestContext.class.getName());
+        int attempt;
+        try {
+            attempt =
+                    resend.execute(
+                            context,
+                            event,
+                            key,
+                            fingerprints.json(body),
+                            channel,
+                            number.asInt(),
+                            reason);
+        } catch (ResendNotice.Missing ignored) {
+            throw missing();
+        } catch (ResendNotice.Forbidden ignored) {
+            throw new ApiFailure(FORBIDDEN, "仅管理员可重发通知");
+        }
+        return ResponseEntity.accepted()
+                .header("Location", "/api/v1/notifications/" + event + "/attempts")
+                .header("Retry-After", "1")
+                .body(
+                        Map.of(
+                                "event_id",
+                                event,
+                                "channel",
+                                channel,
+                                "attempt_no",
+                                attempt,
+                                "state",
+                                "pending"));
+    }
+
+    private static String text(JsonNode node, int max) {
+        if (!node.isString()) throw invalid();
+        String value = node.asString();
+        if (value.codePointCount(0, value.length()) > max
+                || value.indexOf(0) >= 0
+                || value.codePoints()
+                        .allMatch(c -> Character.isWhitespace(c) || Character.isSpaceChar(c)))
+            throw invalid();
+        return value;
+    }
+
     @GetMapping("/notifications/{event_id}/attempts")
     Page<Attempt> deliveries(@PathVariable("event_id") String eventId, HttpServletRequest request) {
         requireAdmin(request);
@@ -91,7 +159,7 @@ final class NotificationController {
 
     private static void requireAdmin(HttpServletRequest request) {
         if (!account(request).roles().contains(Account.Role.admin))
-            throw new ApiFailure(FORBIDDEN, "仅管理员可查询办理和投递记录");
+            throw new ApiFailure(FORBIDDEN, "该操作需要管理员权限");
     }
 
     private static Pagination pagination(HttpServletRequest request, Set<String> allowed) {

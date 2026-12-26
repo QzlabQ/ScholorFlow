@@ -54,4 +54,15 @@ public interface NotificationRecords {
     Page<LogEntry> logs(UUID objectId, UUID requestId, Pagination page);
 
     Optional<Page<Attempt>> deliveries(UUID event, Pagination page);
+
+    enum Access {
+        FORBIDDEN,
+        MISSING,
+        GRANTED
+    }
+
+    /** 在同一事务中核实管理员并锁定事件，避免两人同时按旧序号重发。 */
+    Access lockForResend(UUID admin, UUID event);
+
+    boolean enqueueResend(UUID admin, UUID event, String channel, int expected, String reason);
 }

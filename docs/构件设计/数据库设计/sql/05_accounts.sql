@@ -32,7 +32,7 @@ CREATE FUNCTION account_changed() RETURNS trigger LANGUAGE plpgsql
 BEGIN
  NEW.version:=OLD.version+1;
  IF (NEW.enabled,NEW.roles,NEW.credential_ref) IS DISTINCT FROM (OLD.enabled,OLD.roles,OLD.credential_ref) THEN
-   UPDATE access_session SET revoked_at=clock_timestamp()
+   UPDATE access_session SET revoked_at=GREATEST(clock_timestamp(),issued_at)
     WHERE account_id=OLD.id AND revoked_at IS NULL;
  END IF;
  RETURN NEW;
@@ -50,7 +50,7 @@ BEGIN
    NEW.changed_at:=clock_timestamp();
  END IF;
  UPDATE user_account SET version=version+1 WHERE id=OLD.account_id;
- UPDATE access_session SET revoked_at=clock_timestamp()
+ UPDATE access_session SET revoked_at=GREATEST(clock_timestamp(),issued_at)
   WHERE account_id=OLD.account_id AND revoked_at IS NULL;
  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
  RETURN NEW;

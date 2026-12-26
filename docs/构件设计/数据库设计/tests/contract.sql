@@ -1,4 +1,4 @@
--- 在执行完五份初始化脚本的隔离库中运行。所有样例均回滚。
+-- 在完成初始化的隔离库中运行。所有样例均回滚。
 BEGIN;
 SET LOCAL search_path=scholar,pg_catalog;
 SET LOCAL plpgsql.check_asserts=on;

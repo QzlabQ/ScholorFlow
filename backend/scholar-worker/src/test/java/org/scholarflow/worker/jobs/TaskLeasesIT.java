@@ -6,8 +6,11 @@ import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.*;
 
 import java.io.DataOutputStream;
+import java.io.File;
+import java.net.URLClassLoader;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
@@ -15,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.scholarflow.collection.api.SourceRequests;
 import org.scholarflow.collection.api.TaskLeases;
 import org.scholarflow.collection.api.TaskLeases.Lease;
 import org.scholarflow.collection.infrastructure.JdbcTaskLeases;
@@ -68,7 +72,7 @@ class TaskLeasesIT {
                 new ProcessBuilder(
                                 Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                                 "-cp",
-                                System.getProperty("java.class.path"),
+                                contenderClasspath(),
                                 LeaseContender.class.getName())
                         .redirectError(ProcessBuilder.Redirect.INHERIT)
                         .start();
@@ -92,6 +96,24 @@ class TaskLeasesIT {
         } finally {
             process.destroyForcibly();
         }
+    }
+
+    private static String contenderClasspath() throws Exception {
+        var entries = new ArrayList<String>();
+        for (ClassLoader loader = LeaseContender.class.getClassLoader();
+                loader != null;
+                loader = loader.getParent()) {
+            if (loader instanceof URLClassLoader urls) {
+                for (var url : urls.getURLs()) {
+                    if ("file".equals(url.getProtocol())) {
+                        entries.add(Path.of(url.toURI()).toString());
+                    }
+                }
+            }
+        }
+        return entries.isEmpty()
+                ? System.getProperty("java.class.path")
+                : String.join(File.pathSeparator, entries);
     }
 
     @Test
@@ -277,7 +299,12 @@ class TaskLeasesIT {
     void fourthInterruptionStopsAndKeepsAttempts() {
         UUID id = enqueue(source(), -1);
         for (int i = 0; i < 4; i++) {
-            assertThat(leases.fail(leases.claim().orElseThrow())).isTrue();
+            assertThat(
+                            leases.fail(
+                                    leases.claim().orElseThrow(),
+                                    new TaskLeases.Failure(
+                                            TaskLeases.FailureKind.TEMPORARY_SERVER, null)))
+                    .isTrue();
             if (i < 3) makeDue(id);
         }
         assertThat(state(id)).isEqualTo("stopped");
@@ -287,6 +314,146 @@ class TaskLeasesIT {
                                 .query(Integer.class)
                                 .list())
                 .containsExactly(0, 1, 2, 3);
+    }
+
+    @Test
+    void retryAfterDelaysOtherTasksForTheSameSource() {
+        UUID firstSource = source();
+        UUID otherSource = source();
+        UUID first = enqueue(firstSource, -30);
+        UUID second = enqueue(firstSource, -20);
+        enqueue(otherSource, -10);
+        var requests = (SourceRequests) leases;
+        Lease firstLease = leases.claim().orElseThrow();
+        assertThat(firstLease.taskId()).isEqualTo(first);
+        assertThat(requests.beforeRequest(firstLease)).isInstanceOf(SourceRequests.Ready.class);
+        assertThat(requests.beforeRequest(firstLease)).isInstanceOf(SourceRequests.WaitUntil.class);
+        var beforeFailure =
+                worker.sql("SELECT clock_timestamp()")
+                        .query((row, number) -> row.getTimestamp(1).toInstant())
+                        .single();
+        assertThat(
+                        leases.fail(
+                                firstLease,
+                                new TaskLeases.Failure(TaskLeases.FailureKind.RATE_LIMITED, "90")))
+                .isTrue();
+        assertThat(
+                        worker.sql(
+                                        "SELECT next_run_at >= ?::timestamptz + interval '90 seconds' FROM collection_task WHERE id=?")
+                                .params(beforeFailure.toString(), first)
+                                .query(Boolean.class)
+                                .single())
+                .isTrue();
+        Lease secondLease = leases.claim().orElseThrow();
+        assertThat(secondLease.taskId()).isEqualTo(second);
+        assertThat(requests.beforeRequest(secondLease))
+                .isInstanceOf(SourceRequests.WaitUntil.class);
+        Lease otherLease = leases.claim().orElseThrow();
+        assertThat(otherLease.sourceId()).isEqualTo(otherSource);
+        assertThat(requests.beforeRequest(otherLease)).isInstanceOf(SourceRequests.Ready.class);
+        assertThat(
+                        worker.sql(
+                                        "SELECT count(*) FROM audit_log WHERE object_type='data_source' "
+                                                + "AND object_id=? AND action='source_wait'")
+                                .param(firstSource)
+                                .query(Integer.class)
+                                .single())
+                .isOne();
+    }
+
+    @Test
+    void outOfRangeRetryAfterFallsBackToTheNormalRateLimitWait() {
+        UUID source = source();
+        UUID task = enqueue(source, -1);
+        Lease lease = leases.claim().orElseThrow();
+        assertThat(
+                        leases.fail(
+                                lease,
+                                new TaskLeases.Failure(
+                                        TaskLeases.FailureKind.RATE_LIMITED, "10000000000000")))
+                .isTrue();
+        assertThat(state(task)).isEqualTo("retry");
+        assertThat(
+                        worker.sql(
+                                        "SELECT next_run_at < clock_timestamp() + interval '5 minutes' "
+                                                + "FROM collection_task WHERE id=?")
+                                .param(task)
+                                .query(Boolean.class)
+                                .single())
+                .isTrue();
+        assertThat(
+                        worker.sql(
+                                        "SELECT count(*) FROM audit_log WHERE object_type='data_source' "
+                                                + "AND object_id=? AND action='source_wait'")
+                                .param(source)
+                                .query(Integer.class)
+                                .single())
+                .isOne();
+    }
+
+    @Test
+    void appliesSourceSpecificRequestInterval() {
+        UUID source = source();
+        web.sql("UPDATE data_source SET min_interval_ms=1500, config_version='2' WHERE id=?")
+                .param(source)
+                .update();
+        enqueue(source, -1);
+        Lease lease = leases.claim().orElseThrow();
+        var requests = (SourceRequests) leases;
+        assertThat(requests.beforeRequest(lease)).isInstanceOf(SourceRequests.Ready.class);
+        var wait = (SourceRequests.WaitUntil) requests.beforeRequest(lease);
+        var expected =
+                worker.sql(
+                                "SELECT max(created_at) + interval '1500 milliseconds' "
+                                        + "FROM audit_log WHERE object_type='data_source' "
+                                        + "AND object_id=? AND action='request_reserved'")
+                        .param(source)
+                        .query((row, number) -> row.getTimestamp(1).toInstant())
+                        .single();
+        assertThat(wait.at()).isEqualTo(expected);
+    }
+
+    @Test
+    void waitsFromRequestCompletionRatherThanReservation() {
+        UUID source = source();
+        web.sql("UPDATE data_source SET min_interval_ms=1500, config_version='2' WHERE id=?")
+                .param(source)
+                .update();
+        enqueue(source, -1);
+        Lease lease = leases.claim().orElseThrow();
+        var requests = (SourceRequests) leases;
+        assertThat(requests.beforeRequest(lease)).isInstanceOf(SourceRequests.Ready.class);
+        requests.afterRequest(lease);
+        var wait = (SourceRequests.WaitUntil) requests.beforeRequest(lease);
+        var expected =
+                worker.sql(
+                                "SELECT max(created_at) + interval '1500 milliseconds' "
+                                        + "FROM audit_log WHERE object_type='data_source' "
+                                        + "AND object_id=? AND action='request_completed'")
+                        .param(source)
+                        .query((row, number) -> row.getTimestamp(1).toInstant())
+                        .single();
+        assertThat(wait.at()).isEqualTo(expected);
+    }
+
+    @Test
+    void revokedSourceCannotReserveAnotherRequest() {
+        UUID source = source();
+        enqueue(source, -1);
+        Lease lease = leases.claim().orElseThrow();
+        var requests = (SourceRequests) leases;
+        web.sql("UPDATE data_source SET enabled=false, config_version='2' WHERE id=?")
+                .param(source)
+                .update();
+        assertThat(requests.beforeRequest(lease)).isInstanceOf(SourceRequests.Stop.class);
+        assertThat(
+                        worker.sql(
+                                        "SELECT count(*) FROM audit_log WHERE object_type='data_source' "
+                                                + "AND object_id=? AND action='request_reserved'")
+                                .param(source)
+                                .query(Integer.class)
+                                .single())
+                .isZero();
     }
 
     private UUID source() {

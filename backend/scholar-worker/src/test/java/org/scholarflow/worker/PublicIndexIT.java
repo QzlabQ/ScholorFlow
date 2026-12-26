@@ -217,6 +217,9 @@ class PublicIndexIT {
                         "https://example.invalid/item?id=reader%2540example.invalid",
                         "https://example.invalid/item/reader%40example.invalid",
                         "https://example.invalid/item/13800138000",
+                        "https://example.invalid/10.1234/1234-5678",
+                        "https://doi.org/10.1234/paper/13800138000",
+                        "https://example.invalid/item?select=id,doi,title,publication_year,publication_date",
                         "https://example.invalid/item#signature=private")) {
             UUID id = insert("INSERT INTO scholar(name,is_public) VALUES ('王宁',true) RETURNING id");
             jdbc.sql(
@@ -238,8 +241,8 @@ class PublicIndexIT {
                         2021,
                         "https://api.openalex.org/works/https://doi.org/10.1145/3442188.3445922?select=id,doi,title,publication_year,publication_date");
         jdbc.sql(
-                        "INSERT INTO contribution(achievement_id,raw_name,position_no) VALUES (?, 'Alice alice@example.invalid',1)")
-                .param(work)
+                        "INSERT INTO contribution(achievement_id,raw_name,position_no) VALUES (?, 'Alice alice@example.invalid',1), (?, '李 1234-5678',2)")
+                .params(work, work)
                 .update();
 
         JsonNode document = indexed(ACHIEVEMENT, work);
@@ -248,7 +251,20 @@ class PublicIndexIT {
                 .isEqualTo(
                         "https://api.openalex.org/works/https://doi.org/10.1145/3442188.3445922?select=id,doi,title,publication_year,publication_date");
         assertThat(document.at("/authors/0").asString()).isEqualTo("Alice");
-        assertThat(document.toString()).doesNotContain("alice@example.invalid");
+        assertThat(document.at("/authors/1").asString()).isEqualTo("署名已隐藏");
+        assertThat(document.toString()).doesNotContain("alice@example.invalid", "1234-5678");
+    }
+
+    @Test
+    void keepsPublicWorkIdentifiersThatResemblePhoneNumbers() throws Exception {
+        for (String url :
+                List.of(
+                        "https://openalex.org/W3133702157",
+                        "https://api.crossref.org/works/10.1038/s41586-024-01234-5",
+                        "https://doi.org/10.1038/s41586-024-01234-5")) {
+            assertThat(indexed(ACHIEVEMENT, paper(2024, url)).path("source_url").asString())
+                    .isEqualTo(url);
+        }
     }
 
     @Test

@@ -38,14 +38,24 @@ final class PublicDocuments {
     private static final Pattern PUBLIC_PATH = Pattern.compile("[A-Za-z0-9_./~():+,-]*");
     private static final Pattern PUBLIC_QUERY =
             Pattern.compile(
-                    "(?:id=(?:[A-Za-z]?[0-9]{1,10}|[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})|select=id,doi,title,publication_year,publication_date)");
-    private static final Pattern PHONE_IN_PATH =
-            Pattern.compile("(?<![0-9])\\+?(?:[0-9][ .()/-]?){7,15}(?![0-9])");
-    private static final Pattern DOI_PATH =
-            Pattern.compile("(?i)/10\\.[0-9]{4,9}/[-._;()/:A-Z0-9]+");
+                    "id=(?:[A-Za-z]?[0-9]{1,10}|[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})");
+    private static final Pattern PHONE_IN_PATH = Pattern.compile("[0-9](?:[ .()/_-]*[0-9]){6}");
+    // 仅按已核准的端点识别书目编号，普通路径不能借 DOI 片段跳过联系方式检查。
+    private static final String DOI = "10[.][0-9]{4,9}/[-._;():+~,A-Za-z0-9]+";
+    private static final Pattern BIBLIOGRAPHIC_URL =
+            Pattern.compile(
+                    "https://(?:openalex[.]org/W[0-9]{1,10}"
+                            + "|api[.]openalex[.]org/works/(?:W[0-9]{1,10}|https://doi[.]org/"
+                            + DOI
+                            + ")"
+                            + "(?:[?]select=id,doi,title,publication_year,publication_date)?"
+                            + "|(?:api[.]crossref[.]org/works/|doi[.]org/)"
+                            + DOI
+                            + ")");
 
     private static void checkSource(String url) {
         try {
+            if (url.length() <= 2048 && BIBLIOGRAPHIC_URL.matcher(url).matches()) return;
             URI uri = URI.create(url);
             if (url.length() <= 2048
                     && ("https".equals(uri.getScheme()) || "http".equals(uri.getScheme()))
@@ -53,7 +63,7 @@ final class PublicDocuments {
                     && uri.getUserInfo() == null
                     && uri.getRawFragment() == null
                     && PUBLIC_PATH.matcher(uri.getPath()).matches()
-                    && !hasPhoneNumber(uri.getPath())
+                    && !PHONE_IN_PATH.matcher(uri.getPath()).find()
                     && (uri.getRawQuery() == null
                             || PUBLIC_QUERY.matcher(uri.getQuery()).matches())) return;
         } catch (IllegalArgumentException ignored) {
@@ -62,16 +72,11 @@ final class PublicDocuments {
         throw new IllegalStateException("公开出处地址无效或含敏感信息");
     }
 
-    private static boolean hasPhoneNumber(String path) {
-        String withoutDoi = DOI_PATH.matcher(path).replaceAll("");
-        return PHONE_IN_PATH.matcher(withoutDoi).find();
-    }
-
     // 署名单位参与文本匹配，只有已确认的成果归属进入机构筛选，不能用当前任职单位代替。
     private static final String WORK =
             """
             WITH authors AS (
-                SELECT c.raw_name,c.position_no,c.id,s.id scholar_id,s.name public_name
+                SELECT c.raw_name,c.position_no,c.id,s.id scholar_id
                 FROM contribution c LEFT JOIN scholar s ON c.scholar_id=s.id AND c.confirmed AND s.is_public
                 WHERE c.achievement_id=:id
             ), orgs AS (
@@ -97,11 +102,12 @@ final class PublicDocuments {
                 'source_name',d.source_name,'source_url',r.source_url,'collected_at',r.collected_at,
                 'quality_flags',ARRAY(SELECT flag FROM unnest(a.quality_flags) flag WHERE flag ~ '^[A-Z][A-Z0-9_]{0,63}$'),
                 'identifiers',ARRAY(SELECT code FROM codes WHERE btrim(code)<>'' ORDER BY code),
-                'authors',ARRAY(SELECT display_name FROM (
-                    SELECT coalesce(nullif(btrim(regexp_replace(raw_name,
-                        '(?i)[[:alnum:]._%+-]+@[[:alnum:].-]+\\.[[:alpha:]]{2,}', '', 'g')),''),public_name)
+                'authors',ARRAY(SELECT CASE WHEN normalize(display_name,NFKC) ~ '@|[0-9]([-_()[:space:]./]*[0-9]){6}'
+                    OR display_name='' THEN '署名已隐藏' ELSE display_name END FROM (
+                    SELECT btrim(regexp_replace(raw_name,
+                        '(?i)[[:alnum:]._%+-]+@[[:alnum:].-]+\\.[[:alpha:]]{2,}', '', 'g'))
                         AS display_name,position_no,id FROM authors
-                ) safe_authors WHERE display_name IS NOT NULL ORDER BY position_no NULLS LAST,id),
+                ) safe_authors ORDER BY position_no NULLS LAST,id),
                 'author_ids',ARRAY(SELECT DISTINCT scholar_id FROM authors WHERE scholar_id IS NOT NULL ORDER BY scholar_id),
                 'institution_ids',ARRAY(SELECT i.id FROM orgs o JOIN institution i ON i.id=o.institution_id
                     WHERE i.is_public ORDER BY i.id),

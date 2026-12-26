@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -15,10 +16,13 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.scholarflow.auth.api.Account;
+import org.scholarflow.auth.api.AccountProfiles;
 import org.scholarflow.auth.api.Accounts;
+import org.scholarflow.auth.api.AuthenticatedSession;
 import org.scholarflow.auth.api.LoginNameTakenException;
 import org.scholarflow.auth.api.ResearcherProfile;
 import org.scholarflow.auth.api.Sessions;
+import org.scholarflow.auth.api.UnauthenticatedException;
 import org.scholarflow.auth.application.AccountService;
 import org.scholarflow.auth.application.Passwords;
 import org.scholarflow.auth.config.AccountConfiguration;
@@ -340,6 +344,82 @@ class AccountPersistenceTest {
                                 .query(Boolean.class)
                                 .single())
                 .isTrue();
+    }
+
+    @Test
+    void profileWritesAndRevocationsJoinTheCallerTransaction() {
+        // T-33、T-36：确认触发器更新版本和会话，外层回滚后原密码与会话仍然有效。
+        var profiles = context.getBean(AccountProfiles.class);
+        String login = name();
+        String oldPassword = UUID.randomUUID().toString();
+        String replacement = UUID.randomUUID().toString();
+        var account = accounts.createResearcher(login, oldPassword);
+        var grant = sessions.login(login, oldPassword, false);
+        var session = sessions.resolve(grant.token()).orElseThrow();
+        transaction.executeWithoutResult(
+                status -> {
+                    assertThat(profiles.lockVersion(session)).isOne();
+                    var updated =
+                            profiles.updateProfile(
+                                    session,
+                                    Map.of(
+                                            AccountProfiles.Field.display_name,
+                                            "新昵称",
+                                            AccountProfiles.Field.email,
+                                            "profile@example.org",
+                                            AccountProfiles.Field.institution_name,
+                                            "自述单位"));
+                    assertThat(updated.account().displayName()).isEqualTo("新昵称");
+                    assertThat(updated.email()).isEqualTo("profile@example.org");
+                    assertThat(updated.institutionName()).isEqualTo("自述单位");
+                    assertThat(updated.toString()).doesNotContain("profile@example.org", "自述单位");
+                    assertThat(profiles.lockVersion(session)).isEqualTo(2);
+                    assertThat(profiles.changePassword(session, oldPassword, replacement))
+                            .isEqualTo(3);
+                    assertThat(sessions.resolve(grant.token())).isEmpty();
+                    assertThat(accounts.verify(login, replacement)).isPresent();
+                    status.setRollbackOnly();
+                });
+        assertThat(profiles.getProfile(session).account()).isEqualTo(account);
+        assertThat(profiles.getProfile(session).email()).isNull();
+        assertThat(accounts.verify(login, oldPassword)).contains(account);
+        assertThat(accounts.verify(login, replacement)).isEmpty();
+    }
+
+    @Test
+    void refusesMismatchedOrRevokedSessionOnProfileReadAndLock() {
+        var profiles = context.getBean(AccountProfiles.class);
+        var password = UUID.randomUUID().toString();
+        var first = accounts.createResearcher(name(), password);
+        var other = accounts.createResearcher(name(), password);
+        var grant = sessions.login(first.loginName(), password, false);
+        var session = sessions.resolve(grant.token()).orElseThrow();
+        var mismatch = new AuthenticatedSession(session.id(), other, session.expiresAt(), null);
+        assertThatThrownBy(() -> profiles.getProfile(mismatch))
+                .isInstanceOf(UnauthenticatedException.class);
+        sessions.logout(grant.token());
+        assertThatThrownBy(() -> transaction.execute(status -> profiles.lockVersion(session)))
+                .isInstanceOf(UnauthenticatedException.class);
+        assertThatThrownBy(
+                        () ->
+                                transaction.execute(
+                                        status ->
+                                                profiles.updateProfile(
+                                                        session,
+                                                        Map.of(
+                                                                AccountProfiles.Field.display_name,
+                                                                "不可写入"))))
+                .isInstanceOf(UnauthenticatedException.class);
+        assertThatThrownBy(
+                        () ->
+                                transaction.execute(
+                                        status ->
+                                                profiles.changePassword(
+                                                        session,
+                                                        password,
+                                                        UUID.randomUUID().toString())))
+                .isInstanceOf(UnauthenticatedException.class);
+        assertThat(accounts.verify(first.loginName(), password)).contains(first);
     }
 
     @Test

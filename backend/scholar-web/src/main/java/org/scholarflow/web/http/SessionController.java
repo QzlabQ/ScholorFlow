@@ -139,7 +139,7 @@ public class SessionController {
         requireSession(request);
         String token = cookie(request, CsrfTokens.SESSION_COOKIE);
         sessions.logout(token);
-        response.addHeader("Set-Cookie", cookie(CsrfTokens.SESSION_COOKIE, "", Duration.ZERO));
+        clearSession(response);
         return ResponseEntity.noContent().build();
     }
 
@@ -147,11 +147,11 @@ public class SessionController {
     ResponseEntity<Void> logoutAll(HttpServletRequest request, HttpServletResponse response) {
         AuthenticatedSession current = requireSession(request);
         sessions.logoutAll(current.account().id());
-        response.addHeader("Set-Cookie", cookie(CsrfTokens.SESSION_COOKIE, "", Duration.ZERO));
+        clearSession(response);
         return ResponseEntity.noContent().build();
     }
 
-    private AuthenticatedSession requireSession(HttpServletRequest request) {
+    static AuthenticatedSession requireSession(HttpServletRequest request) {
         Object value = request.getAttribute(AuthenticatedSession.class.getName());
         if (value instanceof AuthenticatedSession session) return session;
         throw new ApiFailure(UNAUTHENTICATED, "需要登录");
@@ -162,6 +162,10 @@ public class SessionController {
         long seconds = remaining.getSeconds() + (remaining.getNano() == 0 ? 0 : 1);
         Duration maxAge = Duration.ofSeconds(Math.max(0, seconds));
         response.addHeader("Set-Cookie", cookie(CsrfTokens.SESSION_COOKIE, grant.token(), maxAge));
+    }
+
+    static void clearSession(HttpServletResponse response) {
+        response.addHeader("Set-Cookie", cookie(CsrfTokens.SESSION_COOKIE, "", Duration.ZERO));
     }
 
     private static void clearGuest(HttpServletResponse response) {

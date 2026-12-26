@@ -99,7 +99,7 @@ public final class JdbcAccountStore implements AccountStore {
                 .optional();
     }
 
-    private static Account account(ResultSet rs) throws SQLException {
+    static Account account(ResultSet rs) throws SQLException {
         var roles = rs.getArray("roles");
         try {
             return new Account(

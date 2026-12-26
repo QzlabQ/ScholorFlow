@@ -130,6 +130,11 @@ final class ApiFilter extends OncePerRequestFilter {
                 Optional.ofNullable(
                         (AuthenticatedSession)
                                 request.getAttribute(AuthenticatedSession.class.getName()));
+        if (authenticated.isEmpty()
+                && (path.equals("/api/v1/accounts/me")
+                        || path.equals("/api/v1/accounts/me/password"))) {
+            throw new ApiFailure(UNAUTHENTICATED, "需要登录");
+        }
         if (method.equals("GET")
                 && Set.of("/api/v1/search", "/api/v1/suggestions").contains(path)) {
             SearchParameters.validate(request.getParameterMap(), path.endsWith("/suggestions"));

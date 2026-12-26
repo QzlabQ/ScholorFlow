@@ -350,20 +350,46 @@ class ClaimDraftIT {
                 .update();
     }
 
-    private void review(UUID id) {
-        for (String state : List.of("verifying", "reviewing")) {
-            jdbc.sql("UPDATE claim_application SET state=?,version=version+1 WHERE id=?")
-                    .params(state, id)
-                    .update();
-            jdbc.sql(
-                            """
+    private void advance(UUID id, String state) {
+        jdbc.sql("UPDATE claim_application SET state=?,version=version+1 WHERE id=?")
+                .params(state, id)
+                .update();
+        jdbc.sql(
+                        """
                     INSERT INTO audit_log(request_id,object_type,object_id,system_actor,action,after_ref,reason)
                     SELECT gen_random_uuid(),'claim',id,'fixture',state,jsonb_build_object('state',state,'version',version),'internal'
                     FROM claim_application WHERE id=?
                     """)
-                    .param(id)
-                    .update();
-        }
+                .param(id)
+                .update();
+    }
+
+    @Test
+    void queueIncludesSubmittedAndVerifyingClaimsWithTheirSubmittedMaterials() throws Exception {
+        var id = create(me, portal);
+        var own = create(reviewer, portal());
+        var draft = create(other, portal());
+        submit(id, me);
+        submit(own, reviewer);
+        assertPendingQueue(id, own, draft, "submitted");
+        advance(id, "verifying");
+        advance(own, "verifying");
+        assertPendingQueue(id, own, draft, "verifying");
+    }
+
+    private void assertPendingQueue(UUID id, UUID own, UUID draft, String state) throws Exception {
+        var queue = read(reviewer, "?applicant_only=false&state=" + state, 200);
+        assertThat(queue.get("total").asLong()).isOne();
+        assertThat(queue.at("/items/0/application_id").asString()).isEqualTo(id.toString());
+        assertThat(queue.at("/items/0/state").asString()).isEqualTo(state);
+        assertThat(read(reviewer, "?applicant_only=false", 200).toString())
+                .contains(id.toString())
+                .doesNotContain(own.toString(), draft.toString(), "restricted-ref");
+        var detail = read(reviewer, "/" + id, 200);
+        assertThat(detail.at("/claim/state").asString()).isEqualTo(state);
+        assertThat(detail.get("statement").asString()).isEqualTo("original");
+        assertThat(detail.toString()).doesNotContain("draft_version", "restricted-ref", "internal");
+        read(other, "/" + id, 404);
     }
 
     @Test
@@ -371,16 +397,18 @@ class ClaimDraftIT {
         var id = create(me, portal);
         var parallel = create(other, portal);
         submit(id, me);
-        read(reviewer, "/" + id, 404);
+        read(reviewer, "/" + parallel, 404);
         save(me, id, edit(2, 0, "late"), 409);
         save(other, parallel, edit(1, 0, "late"), 409);
         var conflict = json(write(other, post(ROOT), UUID.randomUUID(), start(portal)), 409);
         assertThat(conflict.toString())
                 .doesNotContain(id.toString(), me.id().toString(), "original");
-        review(id);
         var own = create(reviewer, portal());
         submit(own, reviewer);
-        review(own);
+        for (String state : List.of("verifying", "reviewing")) {
+            advance(id, state);
+            advance(own, state);
+        }
         var queue = read(reviewer, "?applicant_only=false&state=reviewing", 200);
         assertThat(queue.toString())
                 .contains(id.toString())

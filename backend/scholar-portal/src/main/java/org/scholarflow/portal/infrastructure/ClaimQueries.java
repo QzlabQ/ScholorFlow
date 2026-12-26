@@ -29,7 +29,7 @@ final class ClaimQueries {
             """;
     private static final String QUEUE =
             """
-             c.applicant_id<>:actor AND c.state IN ('reviewing','approved','rejected')
+             c.applicant_id<>:actor AND c.state IN ('submitted','verifying','reviewing','approved','rejected')
              AND m.application_id IS NOT NULL
             """;
 

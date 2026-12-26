@@ -465,10 +465,45 @@ class PublicPortalTest {
     }
 
     @Test
+    void legalDoiSourceUrlsStayVisibleWhileShortPhonePathsAreExcluded() throws Exception {
+        var p = portal("Li");
+        String doi = "10.1038/s41586-024-01234-5";
+        String openAlex =
+                "https://api.openalex.org/works/https://doi.org/"
+                        + doi
+                        + "?select=id,doi,title,publication_year,publication_date";
+        publishFrom(source(openAlex), "paper", 2024, p);
+        publishFrom(source("https://api.crossref.org/works/" + doi), "paper", 2024, p);
+        publishFrom(source("https://doi.org/" + doi), "paper", 2024, p);
+
+        for (String unsafe :
+                new String[] {
+                    openAlex + "&token=private",
+                    "https://example.invalid/10.1038/1234-5678",
+                    "https://doi.org/" + doi + "/12345678",
+                    "https://api.crossref.org/works/" + doi + "?contact=12345678"
+                }) {
+            publishFrom(source(unsafe), "paper", 2025, p);
+        }
+
+        var profile = get(p.toString(), 200);
+        assertThat(profile.path("visible_count").asLong()).isEqualTo(3);
+        var page = get(p + "/achievements", 200);
+        assertThat(page.path("total").asLong()).isEqualTo(3);
+        assertThat(page.toString())
+                .contains(
+                        openAlex, "https://api.crossref.org/works/" + doi, "https://doi.org/" + doi)
+                .doesNotContain("1234-5678", "12345678", "token");
+    }
+
+    @Test
     void privatePhonePathsAreExcludedBeforeCountingAndPaging() throws Exception {
         var p = portal("Li");
         var safe = publish("paper", 2023, p);
-        for (String path : new String[] {"13800000000", "+86-138-0000-0000", "tel:010-12345678"}) {
+        for (String path :
+                new String[] {
+                    "13800000000", "+86-138-0000-0000", "tel:010-12345678", "1234-5678", "5551234"
+                }) {
             var record = source("https://example.invalid/people/" + path + "/work");
             publishFrom(record, "paper", 2025, p);
             jdbc.sql(
@@ -491,24 +526,26 @@ class PublicPortalTest {
         var work = publish("paper", 2025, p);
         String email = "Chen <reader@example.invalid>";
         String phone = "李 +86 138 0000 0000";
-        for (String name : new String[] {email, phone}) {
+        String shortPhone = "Contact 1234-5678";
+        for (String name : new String[] {email, phone, shortPhone}) {
             jdbc.sql("INSERT INTO contribution(achievement_id,raw_name) VALUES (?,?)")
                     .params(work, name)
                     .update();
         }
         var page = get(p + "/achievements", 200);
-        assertThat(page.toString()).doesNotContain("reader", "138 0000 0000");
+        assertThat(page.toString()).doesNotContain("reader", "138 0000 0000", "1234-5678");
         var authors = page.at("/items/0/authors");
-        assertThat(authors.size()).isEqualTo(3);
+        assertThat(authors.size()).isEqualTo(4);
         assertThat(authors.at("/0/raw_name").asString()).isEqualTo("Li");
         assertThat(authors.at("/1/raw_name").asString()).isEqualTo("署名已隐藏");
         assertThat(authors.at("/2/raw_name").asString()).isEqualTo("署名已隐藏");
+        assertThat(authors.at("/3/raw_name").asString()).isEqualTo("署名已隐藏");
         assertThat(
                         jdbc.sql("SELECT raw_name FROM contribution WHERE achievement_id=?")
                                 .param(work)
                                 .query(String.class)
                                 .list())
-                .containsExactlyInAnyOrder("Li", email, phone);
+                .containsExactlyInAnyOrder("Li", email, phone, shortPhone);
     }
 
     @Test

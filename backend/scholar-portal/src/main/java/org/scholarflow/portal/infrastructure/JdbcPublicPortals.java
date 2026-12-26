@@ -13,10 +13,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 class JdbcPublicPortals implements PublicPortals {
-    // 电话可带区号和分隔符。点分的 DOI 后缀（如 3442188.3445922）不能按连续号码处理。
-    private static final String CONTACT =
-            "@|[0-9]([-_()[:space:]]*[0-9]){9}|[0-9]{3}[.][0-9]{3,4}[.][0-9]{4}";
-
+    private static final String CONTACT = "@|[0-9]([-_()[:space:]./]*[0-9]){6}";
+    // 只对完整的书目端点豁免数字检查，不从任意来源路径中删除疑似 DOI 的片段。
+    private static final String DOI = "10[.][0-9]{4,9}/[-._;():+~,A-Za-z0-9]+";
     private static final String BOOK_FIELD = "(id|doi|title|publication_year|publication_date)";
     private static final String SELECT_FIELDS =
             "[?]select=" + BOOK_FIELD + "(," + BOOK_FIELD + ")*";
@@ -28,14 +27,13 @@ class JdbcPublicPortals implements PublicPortals {
         AND normalize(d.source_name, NFKC) !~ '%1$s'
         AND (
           r.source_url ~ '^https://openalex[.]org/W[0-9]{1,10}$'
-          OR r.source_url ~ '^https://api[.]openalex[.]org/works/W[0-9]{1,10}(%2$s)?$'
-          OR (r.source_url !~ '%1$s' AND (
-            r.source_url ~ '^https?://[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?(/[a-zA-Z0-9_./~():+,-]*)?([?]id=[a-zA-Z]?[0-9]{1,10})?$'
-            OR r.source_url ~ '^https://api[.]openalex[.]org/works/https://doi[.]org/10[.][0-9]{4,9}/[a-zA-Z0-9_./():+,-]+%2$s$'
-          ))
+          OR r.source_url ~ '^https://api[.]openalex[.]org/works/(W[0-9]{1,10}|https://doi[.]org/%3$s)(%2$s)?$'
+          OR r.source_url ~ '^https://(api[.]crossref[.]org/works/|doi[.]org/)%3$s$'
+          OR (split_part(r.source_url,'?',1) !~ '%1$s'
+            AND r.source_url ~ '^https?://[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?(/[a-zA-Z0-9_./~():+,-]*)?([?]id=[a-zA-Z]?[0-9]{1,10})?$')
         )
         """
-                    .formatted(CONTACT, SELECT_FIELDS);
+                    .formatted(CONTACT, SELECT_FIELDS, DOI);
 
     // 门户详情和合著者链接共用学者姓名、展示许可和公开出处条件。
     private static final String PROFILE_SOURCES =

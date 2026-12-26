@@ -311,7 +311,7 @@ def ssh(host: str, command: str, *, capture: bool = False) -> subprocess.Complet
     try:
         return subprocess.run(
             ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", host, command],
-            check=True, text=True, capture_output=capture,
+            check=True, text=True, encoding="utf-8", capture_output=capture,
         )
     except (OSError, subprocess.CalledProcessError) as error:
         raise ReleaseError(f"SSH 操作失败：{host}") from error

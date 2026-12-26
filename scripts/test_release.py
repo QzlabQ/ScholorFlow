@@ -76,6 +76,15 @@ def make_release(
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_ssh_decodes_chinese_remote_output_as_utf8(self):
+        remote = SimpleNamespace(stdout="网站已恢复\n", returncode=0)
+        with patch.object(release.subprocess, "run", return_value=remote) as run:
+            result = release.ssh("web.example", "rollback", capture=True)
+
+        self.assertEqual(result.stdout, "网站已恢复\n")
+        self.assertEqual(run.call_args.kwargs["encoding"], "utf-8")
+        self.assertTrue(run.call_args.kwargs["text"])
+
     def test_manifest_accepts_complete_successful_release(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)

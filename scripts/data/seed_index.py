@@ -79,19 +79,36 @@ def unchanged(db: Connection, request: UUID) -> None:
         raise SearchError("public data changed during initial sync")
 
 
-def verify_counts(db: Connection, node: LocalSearch, request: UUID, data: Row) -> None:
-    # 同步状态保存在数据库。若有人清空或切换本机索引，不能把旧回执当作新索引的验收结果。
+def verify_counts(db: Connection, node: LocalSearch, data: Row) -> None:
+    # 只核对样本编号。公开范围改变后以当前数据库为准，不能用旧回执确认新索引。
+    epoch = "SELECT version FROM cache_epoch WHERE namespace='public'"
+    version = db.execute(epoch).fetchone()[0]
     refresh = node.request("POST", "/sf-achievement,sf-scholar,sf-institution/_refresh")
     if refresh["_shards"]["failed"]:
         raise SearchError("refresh failed")
-    if not original_epoch(db, request):
-        return
-    for kind in ("achievement", "scholar", "institution"):
+    queries = {
+        "achievement": "SELECT id::text FROM public_work WHERE id=ANY(%s::uuid[])",
+        "scholar": """
+            SELECT id::text FROM scholar s WHERE s.is_public AND id=ANY(%s::uuid[])
+            AND EXISTS (SELECT FROM profile_source p WHERE p.scholar_id=s.id AND p.display_allowed)
+        """,
+        "institution": """
+            SELECT id::text FROM institution i WHERE i.is_public AND id=ANY(%s::uuid[])
+            AND EXISTS (SELECT FROM profile_source p WHERE p.institution_id=i.id AND p.display_allowed)
+        """,
+    }
+    for kind, statement in queries.items():
         keys = [row["id"] for row in data[kind + "s"]]
-        query = {"query": {"ids": {"values": keys}}}
-        result = node.request("POST", f"/sf-{kind}/_count", query)
-        if result["_shards"]["failed"] or result["count"] != len(keys):
-            raise SearchError("incomplete index")
+        public = {row[0] for row in db.execute(statement, (keys,))}
+        # 撤回项残留不能抵消另一条公开文档的缺失。
+        for ids, expected in ((public, len(public)), (set(keys) - public, 0)):
+            if not ids:
+                continue
+            result = node.request("POST", f"/sf-{kind}/_count", {"query": {"ids": {"values": sorted(ids)}}})
+            if result["_shards"]["failed"] or result["count"] != expected:
+                raise SearchError("incomplete or stale index")
+    if db.execute(epoch).fetchone()[0] != version:
+        raise SearchError("public data changed during verification")
 
 
 def synchronize(db: Connection, node: LocalSearch, request: UUID, data: Row) -> None:
@@ -117,7 +134,7 @@ def synchronize(db: Connection, node: LocalSearch, request: UUID, data: Row) -> 
     if len(pending) != remaining:
         raise SearchError("missing public source")
     if not pending:
-        verify_counts(db, node, request, data)
+        verify_counts(db, node, data)
         return
     unchanged(db, request)
     sources = {s["id"]: s["source_name"] for s in data["sources"]}
@@ -166,4 +183,4 @@ def synchronize(db: Connection, node: LocalSearch, request: UUID, data: Row) -> 
         """, (ids, lease)).rowcount
         if changed != len(ids):
             raise SearchError("lease expired")
-    verify_counts(db, node, request, data)
+    verify_counts(db, node, data)

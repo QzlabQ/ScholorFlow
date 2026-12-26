@@ -149,6 +149,7 @@ def restore(db: psycopg.Connection, data: Row, digest: str, home: Path) -> UUID:
     passwords = seed_db.accounts(db, data["accounts"])
     seed_db.batches(db, data)
     seed_db.catalog(db, data)
+    seed_db.link_evidence(db, request, data)
     seed_db.workflows(db, data)
     db.execute("SET CONSTRAINTS ALL IMMEDIATE")
     summary = dict(dataset=data["dataset"], version=data["version"], sha256=digest,
@@ -187,7 +188,11 @@ def run(name: str, values: dict[str, str], root: Path, home: Path) -> None:
         node.prepare()
         store_records(folder, data)
         with db.transaction():
-            request = previous(db, data, digest) or restore(db, data, digest, home)
+            request = previous(db, data, digest)
+            if request is None:
+                request = restore(db, data, digest, home)
+            else:
+                seed_db.link_evidence(db, request, data)
         print(f"local/scholarflow {name} {data['version']} SHA-256 {digest} {counts(data)}")
         location = f".scholarflow-local-{request}/accounts.json"
         if (home / location).is_file():

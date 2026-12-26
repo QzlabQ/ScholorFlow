@@ -1,5 +1,6 @@
 """DATA-06、T-03、T-15、T-21。只连接本次创建的两个临时容器。"""
 
+import io
 import json
 import os
 from pathlib import Path
@@ -169,18 +170,67 @@ class SeedTest(unittest.TestCase):
     def test_withdrawal_during_retry(self):
         with patch.object(seed_index, "publish", side_effect=SearchError), self.assertRaises(SearchError):
             self.load()
-        with self.db.transaction():
-            self.db.execute("SELECT set_config('sf.request_id',gen_random_uuid()::text,true)")
-            self.db.execute("SET LOCAL sf.system_actor='test'")
-            self.db.execute("SET LOCAL sf.reason='withdrawal'")
-            self.db.execute("""
-                UPDATE achievement SET visibility='private',record_version=record_version+1
-                WHERE id=(SELECT id FROM achievement LIMIT 1)
-            """)
+        self.withdraw()
         with self.assertRaises(SearchError):
             self.load()
         self.assertEqual(self.scalar("SELECT count(*) FROM public_work"), 29)
         self.assertEqual(self.node.request("GET", "/sf-achievement/_count")["count"], 0)
+
+    def withdraw(self):
+        with self.db.transaction():
+            self.db.execute("SELECT set_config('sf.request_id',gen_random_uuid()::text,true)")
+            self.db.execute("SET LOCAL sf.system_actor='test'")
+            self.db.execute("SET LOCAL sf.reason='withdrawal'")
+            return self.scalar("""
+                UPDATE achievement SET visibility='private',record_version=record_version+1
+                WHERE id=(SELECT id FROM achievement LIMIT 1) RETURNING id
+            """)
+
+    def test_replay_verifies_current_public_ids_after_withdrawal(self):
+        self.load()
+        withdrawn = self.withdraw()
+        self.assertEqual(self.scalar("SELECT count(*) FROM public_work"), 29)
+        with self.assertRaises(SearchError):
+            self.load()
+        self.node.request("DELETE", f"/sf-achievement/_doc/{withdrawn}")
+        self.load()
+        self.assertEqual(self.node.request("GET", "/sf-achievement/_count")["count"], 29)
+        self.node.request("DELETE", "/sf-achievement-v1")
+        with patch.object(seed, "load_config", return_value=self.values), patch.object(seed, "ROOT", self.root), \
+                patch.object(Path, "home", return_value=self.home), patch.object(sys, "argv", ["seed.py", "minimal"]), \
+                patch("sys.stdout", new_callable=io.StringIO) as output, patch("sys.stderr", new_callable=io.StringIO):
+            self.assertEqual(seed.main(), 1)
+            self.assertNotIn("索引准备完成", output.getvalue())
+        self.assertEqual(self.node.request("GET", "/sf-achievement/_count")["count"], 0)
+
+    def test_profile_permission_changes_are_verified(self):
+        self.load()
+        for kind in ("scholar", "institution"):
+            key = self.scalar(f"SELECT id FROM {kind} LIMIT 1")
+            self.db.execute(f"UPDATE profile_source SET display_allowed=false WHERE {kind}_id=%s", (key,))
+            with self.assertRaises(SearchError):
+                self.load()
+            self.node.request("DELETE", f"/sf-{kind}/_doc/{key}")
+            self.load()
+
+    def test_multiple_source_evidence_matches_initial_version_on_replay(self):
+        self.load()
+        query = """
+            SELECT u.entity_id, s.record_id FROM update_record u JOIN update_source s ON u.id=s.update_id
+            WHERE u.entity_type='achievement' AND u.to_version=1
+        """
+        expected = set(self.db.execute("SELECT achievement_id,record_id FROM achievement_source"))
+        self.assertEqual(len(expected), 31)
+        self.assertEqual(set(self.db.execute(query)), expected)
+        # 模拟旧版仅写主要原件的导入记录。
+        self.assertEqual(self.db.execute("""
+            DELETE FROM update_source s USING update_record u, achievement a
+            WHERE s.update_id=u.id AND u.entity_id=a.id AND s.record_id<>a.primary_source_id
+        """).rowcount, 1)
+        self.load()
+        self.load()
+        self.assertEqual(set(self.db.execute(query)), expected)
+        self.check_counts(30, 12, 4, 6)
 
     def test_development(self):
         with patch.object(seed, "load_config", return_value=self.values), patch.object(seed, "ROOT", self.root), \

@@ -2,7 +2,7 @@
 
 import secrets
 from collections.abc import Iterable
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from argon2 import PasswordHasher
 from psycopg import Connection, sql
@@ -109,6 +109,20 @@ def catalog(db: Connection, data: Row) -> None:
     copy_rows(db, "portal_item", "portal_id achievement_id visibility version",
               (dict(item, portal_id=p["id"]) for p in data["portals"] for item in p["items"]))
     profiles(db, data)
+
+
+def link_evidence(db: Connection, request: UUID, data: Row) -> None:
+    # work_change 已写主要原件。复跑旧版导入时也只补同一份样本的初始版本，不引用后来追加的原件。
+    extra = [(work["id"], record["id"]) for work in data["achievements"]
+             for record in work["sources"] if record["id"] != work["primary_source_id"]]
+    if extra:
+        db.cursor().executemany("""
+            INSERT INTO update_source(update_id,record_id)
+            SELECT u.id,%s FROM update_record u JOIN audit_log l ON l.id=u.audit_id
+            WHERE l.request_id=%s AND l.system_actor='seed' AND u.entity_type='achievement'
+              AND u.entity_id=%s AND u.to_version=1
+            ON CONFLICT (update_id,record_id) DO NOTHING
+        """, [(record, request, work) for work, record in extra])
 
 
 def profiles(db: Connection, data: Row) -> None:

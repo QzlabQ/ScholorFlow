@@ -143,7 +143,7 @@ class SourcesIT {
             assertThat(readJson(createdD02EnabledResp).at("/source/enabled").booleanValue())
                     .isTrue();
 
-            // 人工核验来源：D04 启用新增被拒绝；D08 停用登记后 PUT 尝试启用被拒绝且版本不变
+            // 人工核验来源：D04 启用新增被拒绝；停用登记后换成 https://orcid.org/ 并同时启用仍被拒绝
             assertBadRequest(
                     admin,
                     sourcePayload(
@@ -153,6 +153,47 @@ class SourcesIT {
                             true,
                             1000,
                             "2026-12-24T10:00:00Z"));
+            var d04Draft =
+                    sourcePayload(
+                            "D04 ORCID 公开档案",
+                            "人工核验申请人提供的 ORCID iD",
+                            "仅审核人按申请查看 Everyone 公开资料，核实本人关系。停用采集。",
+                            false,
+                            1000,
+                            null);
+            var createdD04Resp =
+                    performWrite("POST", "/api/v1/sources", admin, UUID.randomUUID(), d04Draft);
+            assertThat(createdD04Resp.getStatus()).isEqualTo(201);
+            String d04Id = readJson(createdD04Resp).at("/source/source_id").asString();
+            var d04SwitchAndEnable =
+                    editPayload(
+                            "1",
+                            "D04 ORCID 公开档案",
+                            "https://orcid.org/",
+                            "仅审核人按申请查看 Everyone 公开资料，核实本人关系。停用采集。",
+                            true,
+                            1000,
+                            "2026-12-24T10:00:00Z");
+            var d04SwitchResp =
+                    performWrite(
+                            "PUT",
+                            "/api/v1/sources/" + d04Id,
+                            admin,
+                            UUID.randomUUID(),
+                            d04SwitchAndEnable);
+            assertThat(d04SwitchResp.getStatus()).isEqualTo(400);
+            assertThat(readJson(d04SwitchResp).get("code").asString()).isEqualTo("INVALID_INPUT");
+            var d04After = readJson(performGet("/api/v1/sources/" + d04Id, admin));
+            assertThat(d04After.at("/source/config_version").asString()).isEqualTo("1");
+            assertThat(d04After.at("/source/enabled").booleanValue()).isFalse();
+            assertThat(
+                            jdbc.sql("SELECT count(*) FROM source_config WHERE source_id=?")
+                                    .param(UUID.fromString(d04Id))
+                                    .query(Long.class)
+                                    .single())
+                    .isEqualTo(1L);
+
+            // D08 停用登记后：直接启用被拒绝；先在停用状态换成具体主页，再单独启用仍被拒绝
             var d08Draft =
                     sourcePayload(
                             "D08 高校与科研机构公开主页",
@@ -192,6 +233,105 @@ class SourcesIT {
                                     .query(Long.class)
                                     .single())
                     .isEqualTo(1L);
+
+            var d08UpdateEndpointDisabled =
+                    editPayload(
+                            "1",
+                            "D08 高校与科研机构公开主页",
+                            "https://faculty.example.org/",
+                            "停用，缺少具体网址和站点条款。",
+                            false,
+                            1000,
+                            null);
+            var d08V2Resp =
+                    performWrite(
+                            "PUT",
+                            "/api/v1/sources/" + d08Id,
+                            admin,
+                            UUID.randomUUID(),
+                            d08UpdateEndpointDisabled);
+            assertThat(d08V2Resp.getStatus()).isEqualTo(200);
+            assertThat(readJson(d08V2Resp).at("/source/config_version").asString()).isEqualTo("2");
+            assertThat(readJson(d08V2Resp).at("/source/enabled").booleanValue()).isFalse();
+
+            var d08StepTwoEnable =
+                    editPayload(
+                            "2",
+                            "D08 高校与科研机构公开主页",
+                            "https://faculty.example.org/",
+                            "停用，缺少具体网址和站点条款。",
+                            true,
+                            1000,
+                            "2026-12-24T10:00:00Z");
+            var d08StepTwoResp =
+                    performWrite(
+                            "PUT",
+                            "/api/v1/sources/" + d08Id,
+                            admin,
+                            UUID.randomUUID(),
+                            d08StepTwoEnable);
+            assertThat(d08StepTwoResp.getStatus()).isEqualTo(400);
+            assertThat(readJson(d08StepTwoResp).get("code").asString()).isEqualTo("INVALID_INPUT");
+            var d08AfterStepTwo = readJson(performGet("/api/v1/sources/" + d08Id, admin));
+            assertThat(d08AfterStepTwo.at("/source/config_version").asString()).isEqualTo("2");
+            assertThat(d08AfterStepTwo.at("/source/enabled").booleanValue()).isFalse();
+            assertThat(
+                            jdbc.sql("SELECT count(*) FROM source_config WHERE source_id=?")
+                                    .param(UUID.fromString(d08Id))
+                                    .query(Long.class)
+                                    .single())
+                    .isEqualTo(2L);
+
+            // 非 D04/D08 编号的人工核验来源，即使后续分步改名、改入口和改许可，仍不得启用
+            var customManualResp =
+                    performWrite(
+                            "POST",
+                            "/api/v1/sources",
+                            admin,
+                            UUID.randomUUID(),
+                            sourcePayload(
+                                    "Manual-Custom", "人工核验申请人提供的主页", "仅审核人核对", false, 1000, null));
+            assertThat(customManualResp.getStatus()).isEqualTo(201);
+            String customManualId = readJson(customManualResp).at("/source/source_id").asString();
+            var customV2Resp =
+                    performWrite(
+                            "PUT",
+                            "/api/v1/sources/" + customManualId,
+                            admin,
+                            UUID.randomUUID(),
+                            editPayload(
+                                    "1",
+                                    "Manual-Renamed",
+                                    "https://custom.example.org/",
+                                    "公开主页",
+                                    false,
+                                    1000,
+                                    null));
+            assertThat(customV2Resp.getStatus()).isEqualTo(200);
+            var customEnableResp =
+                    performWrite(
+                            "PUT",
+                            "/api/v1/sources/" + customManualId,
+                            admin,
+                            UUID.randomUUID(),
+                            editPayload(
+                                    "2",
+                                    "Manual-Renamed",
+                                    "https://custom.example.org/",
+                                    "公开主页",
+                                    true,
+                                    1000,
+                                    "2026-12-24T10:00:00Z"));
+            assertThat(customEnableResp.getStatus()).isEqualTo(400);
+            var customAfter = readJson(performGet("/api/v1/sources/" + customManualId, admin));
+            assertThat(customAfter.at("/source/config_version").asString()).isEqualTo("2");
+            assertThat(customAfter.at("/source/enabled").booleanValue()).isFalse();
+            assertThat(
+                            jdbc.sql("SELECT count(*) FROM source_config WHERE source_id=?")
+                                    .param(UUID.fromString(customManualId))
+                                    .query(Long.class)
+                                    .single())
+                    .isEqualTo(2L);
 
             // 格式错误的入口与占位文本在启用时被拒绝
             assertBadRequest(
@@ -272,7 +412,7 @@ class SourcesIT {
 
             // 采集员可以查询列表、筛选和详情，但不能替换
             var listAll = readJson(performGet("/api/v1/sources?page=1&page_size=1", collector));
-            assertThat(listAll.get("total").longValue()).isEqualTo(4);
+            assertThat(listAll.get("total").longValue()).isEqualTo(6);
             assertThat(listAll.get("has_next").booleanValue()).isTrue();
             assertThat(listAll.at("/items/0/source_name").asString()).isEqualTo("D01 OpenAlex");
 

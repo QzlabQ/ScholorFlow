@@ -28,6 +28,10 @@ public final class SourceRules {
     private static final Pattern FILE_IMPORT_ENDPOINT = Pattern.compile("^文件导入[，,:：\\s]+\\S.*$");
     private static final Pattern MANUAL_VERIFICATION =
             Pattern.compile("(?i)(?:人工核验|人工查阅|manual\\s+verif)");
+    private static final Pattern MANUAL_VERIFICATION_LICENSE =
+            Pattern.compile("(?i)(?:人工核验|人工查阅|仅审核人|仅(?:在)?核准后由审核人查阅|manual\\s+verif)");
+    private static final Pattern MANUAL_SOURCE_CODE =
+            Pattern.compile("(?i)(?<![A-Za-z0-9])D0[48](?![0-9A-Za-z])");
     private static final Pattern POSITIVE_INT = Pattern.compile("[1-9][0-9]*");
     private static final Pattern SECRET_PAIR =
             Pattern.compile(
@@ -65,6 +69,9 @@ public final class SourceRules {
         if (draft.enabled() && draft.verifiedAt() == null) {
             throw invalid("启用来源时必须填写许可核验时间");
         }
+        if (draft.enabled() && isManualVerification(sourceName, endpoint, licenseNote)) {
+            throw invalid("仅供人工核验的来源必须保持停用");
+        }
         return new SourceDraft(
                 sourceName,
                 endpoint,
@@ -72,6 +79,20 @@ public final class SourceRules {
                 draft.enabled(),
                 draft.minIntervalMs(),
                 draft.verifiedAt());
+    }
+
+    /** 根据来源编号、名称、入口和许可说明判断是否属于仅限人工核验的来源。 */
+    public static boolean isManualVerification(
+            String sourceName, String endpoint, String licenseNote) {
+        if (sourceName != null
+                && (MANUAL_SOURCE_CODE.matcher(sourceName).find()
+                        || MANUAL_VERIFICATION.matcher(sourceName).find())) {
+            return true;
+        }
+        if (endpoint != null && MANUAL_VERIFICATION.matcher(endpoint).find()) {
+            return true;
+        }
+        return licenseNote != null && MANUAL_VERIFICATION_LICENSE.matcher(licenseNote).find();
     }
 
     public static String requireVersion(String version) {

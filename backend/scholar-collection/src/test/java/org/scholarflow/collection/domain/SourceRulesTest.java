@@ -109,6 +109,34 @@ class SourceRulesTest {
                     "enabled: " + badEnabledEndpoint);
         }
 
+        // 即使把入口换成 HTTPS，D04/D08 或许可限定为人工核验的来源仍不得启用
+        assertInvalid(
+                new SourceDraft(
+                        "D04 ORCID 公开档案",
+                        "https://orcid.org/",
+                        "仅审核人按申请查看 Everyone 公开资料，核实本人关系。停用采集。",
+                        true,
+                        1000,
+                        VERIFIED),
+                "D04 switched to https");
+        assertInvalid(
+                new SourceDraft(
+                        "D08 高校与科研机构公开主页",
+                        "https://faculty.example.org/",
+                        "停用，缺少具体网址和站点条款。仅在核准后由审核人查阅公开任职和方向，排除联系方式。",
+                        true,
+                        1000,
+                        VERIFIED),
+                "D08 switched to https");
+        assertInvalid(
+                new SourceDraft("D04", "https://orcid.org/", "公开", true, 1000, VERIFIED),
+                "D04 code only");
+        assertInvalid(
+                new SourceDraft("Custom", "https://example.org/", "仅审核人核验", true, 1000, VERIFIED),
+                "manual license note");
+        assertThat(SourceRules.isManualVerification("D040 测试", "https://example.org/", "CC0 书目元数据"))
+                .isFalse();
+
         assertInvalid(
                 new SourceDraft(null, "https://example.org", "CC0", false, 1000, null),
                 "null name");

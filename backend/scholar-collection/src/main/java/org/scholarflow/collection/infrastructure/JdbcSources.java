@@ -155,6 +155,9 @@ public final class JdbcSources implements Sources {
                     if (!current.configVersion().equals(expected)) {
                         throw new SourceException(Kind.CONFLICT, "来源配置版本已变化，请重新读取后提交");
                     }
+                    if (valid.enabled() && isManualVerificationSource(sourceId, current)) {
+                        throw new SourceException(Kind.INVALID_INPUT, "仅供人工核验的来源必须保持停用");
+                    }
                     String nextVersion = SourceRules.nextVersion(current.configVersion());
                     SourceConfig updated;
                     try {
@@ -201,6 +204,30 @@ public final class JdbcSources implements Sources {
                                     disabled ? "source_disabled" : "source_replaced"));
                     return updated;
                 });
+    }
+
+    private boolean isManualVerificationSource(UUID sourceId, SourceConfig current) {
+        if (SourceRules.isManualVerification(
+                current.sourceName(), current.endpoint(), current.licenseNote())) {
+            return true;
+        }
+        return jdbc.sql(
+                        """
+                        SELECT settings->>'source_name' AS source_name,
+                               settings->>'endpoint' AS endpoint,
+                               settings->>'license_note' AS license_note
+                          FROM source_config
+                         WHERE source_id = ?
+                        """)
+                .param(sourceId)
+                .query(
+                        (row, index) ->
+                                SourceRules.isManualVerification(
+                                        row.getString("source_name"),
+                                        row.getString("endpoint"),
+                                        row.getString("license_note")))
+                .list()
+                .contains(Boolean.TRUE);
     }
 
     private static Timestamp timestamp(Instant instant) {

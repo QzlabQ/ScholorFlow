@@ -29,11 +29,15 @@ class LocalSearch:
         self.port = port
         self.cluster = "scholarflow-test" if test else "scholarflow-local"
 
-    def request(self, method: str, path: str, body: dict | None = None) -> dict:
+    def request(self, method: str, path: str, body: dict | bytes | None = None) -> dict:
         connection = HTTPConnection("127.0.0.1", self.port, timeout=15)
         try:
-            payload = json.dumps(body).encode() if body is not None else None
-            connection.request(method, path, payload, {"Content-Type": "application/json"})
+            if isinstance(body, bytes):
+                payload, media_type = body, "application/x-ndjson"
+            else:
+                payload = json.dumps(body).encode() if body is not None else None
+                media_type = "application/json"
+            connection.request(method, path, payload, {"Content-Type": media_type})
             response = connection.getresponse()
             if not 200 <= response.status < 300:
                 raise SearchError(f"{method} {path} returned HTTP {response.status}")

@@ -231,6 +231,11 @@ class ApiContractTest {
     private static final String SESSIONS = "https://localhost:443/api/v1/sessions";
 
     private ResultActions signIn(String name, String password) throws Exception {
+        return signIn(name, password, false);
+    }
+
+    private ResultActions signIn(String name, String password, boolean rememberMe)
+            throws Exception {
         return mvc.perform(
                 post(SESSIONS)
                         .secure(true)
@@ -241,7 +246,42 @@ class ApiContractTest {
                         .content(
                                 context.getBean(tools.jackson.databind.ObjectMapper.class)
                                         .writeValueAsString(
-                                                Map.of("login_name", name, "password", password))));
+                                                Map.of(
+                                                        "login_name",
+                                                        name,
+                                                        "password",
+                                                        password,
+                                                        "remember_me",
+                                                        rememberMe))));
+    }
+
+    @Test
+    void loginCookieKeepsTheRequestedPersistentLifetime() throws Exception {
+        var accounts = context.getBean(org.scholarflow.auth.api.Accounts.class);
+        String password = "persistent-password";
+        String normalName =
+                "cookie_normal_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+        accounts.createResearcher(normalName, password);
+        var normalCookie =
+                signIn(normalName, password)
+                        .andExpect(status().isCreated())
+                        .andReturn()
+                        .getResponse()
+                        .getCookie(CsrfTokens.SESSION_COOKIE);
+        org.assertj.core.api.Assertions.assertThat(normalCookie.getMaxAge())
+                .isEqualTo(7 * 24 * 3600);
+
+        String rememberedName =
+                "cookie_remember_" + UUID.randomUUID().toString().replace("-", "").substring(0, 14);
+        accounts.createResearcher(rememberedName, password);
+        var rememberedCookie =
+                signIn(rememberedName, password, true)
+                        .andExpect(status().isCreated())
+                        .andReturn()
+                        .getResponse()
+                        .getCookie(CsrfTokens.SESSION_COOKIE);
+        org.assertj.core.api.Assertions.assertThat(rememberedCookie.getMaxAge())
+                .isEqualTo(30 * 24 * 3600);
     }
 
     private Cookie device(String password, UUID id) throws Exception {

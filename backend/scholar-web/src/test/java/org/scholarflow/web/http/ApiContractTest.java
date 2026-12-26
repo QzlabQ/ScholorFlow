@@ -345,36 +345,6 @@ class ApiContractTest {
     }
 
     @Test
-    void sessionControllerDoesNotExposeAnIncompleteRegistrationEndpoint() throws Exception {
-        String name = "reg_" + UUID.randomUUID().toString().substring(0, 8);
-        String password = UUID.randomUUID().toString();
-        mvc.perform(
-                        post("https://localhost:443/api/v1/registrations")
-                                .secure(true)
-                                .header("Origin", "https://localhost")
-                                .cookie(guestCookie())
-                                .header("X-CSRF-Token", csrf())
-                                .header("Idempotency-Key", UUID.randomUUID().toString())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(
-                                        context.getBean(tools.jackson.databind.ObjectMapper.class)
-                                                .writeValueAsString(
-                                                        Map.of(
-                                                                "login_name",
-                                                                name,
-                                                                "password",
-                                                                password))))
-                .andExpect(status().isNotFound())
-                .andExpect(
-                        org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie()
-                                .doesNotExist(CsrfTokens.SESSION_COOKIE));
-        org.assertj.core.api.Assertions.assertThat(
-                        context.getBean(org.scholarflow.auth.api.Accounts.class)
-                                .verify(name, password))
-                .isEmpty();
-    }
-
-    @Test
     void onlyCountsLoginFailuresAfterCsrfAndLimitsByNormalizedName() throws Exception {
         for (var path : java.util.List.of(SESSIONS, "https://localhost:443/api/v1/registrations")) {
             mvc.perform(

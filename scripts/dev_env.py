@@ -372,7 +372,10 @@ def doctor(root: Path = ROOT, process_env: dict[str, str] | None = None) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Check or initialize the ScholarFlow local environment.")
-    parser.add_argument("command", choices=("doctor", "init", "search-init", "migrate"))
+    parser.add_argument("command", choices=("doctor", "init", "search-init", "migrate", "seed"))
+    args = sys.argv[1:] if argv is None else argv
+    if args[:1] == ["seed"]:
+        return subprocess.call([sys.executable, ROOT / "scripts/data/seed.py", *args[1:]])
     arguments = parser.parse_args(argv)
 
     try:

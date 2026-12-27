@@ -3,7 +3,7 @@
  * Do not make direct changes to the file.
  */
 
-// 接口定义文件摘要 (SHA-256) 6965dae6812a651afb35022bcc16091c848e5bbad0fddc0088695c1f0e1dd7ab
+// 接口定义文件摘要 (SHA-256) 1e3a5853058cdf3344ad5f7dc48261c1fd20a77fef77087b808e27066e500822
 
 export interface paths {
   '/sessions': {
@@ -2684,6 +2684,11 @@ export interface components {
     MatchOriginal: {
       /** Format: uuid */
       object_id: string
+      /**
+       * Format: uuid
+       * @description 成果原件编号；人员或机构无对应原件时省略。
+       */
+      record_id?: string
       /** @enum {string} */
       kind: 'achievement' | 'scholar' | 'institution' | 'contribution'
       label: string
@@ -2695,6 +2700,8 @@ export interface components {
         value: string
       }[]
       authors: string[]
+      institutions: string[]
+      venue?: string
       affiliations: {
         /** Format: uuid */
         institution_id: string
@@ -2704,6 +2711,7 @@ export interface components {
         end: string | null
       }[]
       source_name?: string
+      source_record_id?: string
       /** Format: uri */
       source_url?: string
       /** Format: date-time */

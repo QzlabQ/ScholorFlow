@@ -104,9 +104,9 @@ right_id='00000000-0000-4000-8000-000000000056'
 candidate=dict(candidate_id=match_id,entity_type='scholar',left_id=left_id,right_id=right_id,
                score=0.85,algorithm_version='match-v1',decision='pending',evidence_level='conflict')
 left_original=dict(object_id=left_id,kind='scholar',label='张明',version=2,
-                   identifiers=[dict(type='orcid',value='0000-0002-1825-0097')],authors=[],affiliations=[])
+                   identifiers=[dict(type='orcid',value='0000-0002-1825-0097')],authors=[],institutions=[],affiliations=[])
 right_original=dict(object_id=right_id,kind='scholar',label='张明',version=3,
-                    identifiers=[dict(type='orcid',value='0000-0001-5109-3700')],authors=[],affiliations=[])
+                    identifiers=[dict(type='orcid',value='0000-0001-5109-3700')],authors=[],institutions=[],affiliations=[])
 match_detail=dict(request_id=match_id,schema_version='1.0',candidate=candidate,
                   left_label='张明',right_label='张明',left_original=left_original,
                   right_original=right_original,missing_left=['COAUTHOR'],missing_right=[],

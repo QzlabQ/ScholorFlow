@@ -29,6 +29,8 @@ class SearchAvailabilityFilter extends OncePerRequestFilter {
     protected boolean shouldNotFilter(HttpServletRequest request) {
         return configured
                 || !"GET".equals(request.getMethod())
+                || ("/api/v1/search".equals(request.getRequestURI())
+                        && request.getParameter("snapshot_token") != null)
                 || !("/api/v1/search".equals(request.getRequestURI())
                         || "/api/v1/suggestions".equals(request.getRequestURI()));
     }

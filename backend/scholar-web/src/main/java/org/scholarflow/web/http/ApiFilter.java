@@ -146,7 +146,8 @@ final class ApiFilter extends OncePerRequestFilter {
                 request.setAttribute(
                         SearchRequest.class.getName(),
                         SearchParameters.parse(request.getParameterMap()));
-            if (!search.available()) throw new ApiFailure(SERVICE_UNAVAILABLE, "检索服务暂不可用");
+            if (request.getParameter("snapshot_token") == null && !search.available())
+                throw new ApiFailure(SERVICE_UNAVAILABLE, "检索服务暂不可用");
         }
         if (!Set.of("POST", "PUT", "PATCH", "DELETE").contains(method)) return;
         // 入口只检查来源和头部格式，令牌与会话的绑定须由认证服务核实。

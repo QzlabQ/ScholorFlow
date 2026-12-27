@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import jakarta.servlet.http.Cookie;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
@@ -19,6 +20,7 @@ import org.scholarflow.web.security.CsrfTokens;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -39,6 +41,7 @@ class ClaimDraftIT {
     private MockMvc mvc;
     private User me, other, reviewer;
     private UUID portal;
+    private Path storageRoot;
 
     private record User(UUID id, Cookie session, String csrf) {
         @Override
@@ -49,6 +52,7 @@ class ClaimDraftIT {
 
     @BeforeAll
     void start(@TempDir Path storage) throws Exception {
+        storageRoot = storage;
         app = db.start(WebApplication.class, storage, RoleDatabase.Role.WEB);
         jdbc = app.getBean(JdbcClient.class);
         mapper = app.getBean(ObjectMapper.class);
@@ -162,6 +166,161 @@ class ClaimDraftIT {
 
     private JsonNode save(User user, UUID id, ObjectNode input, int status) throws Exception {
         return json(write(user, patch(ROOT + "/" + id), UUID.randomUUID(), input), status);
+    }
+
+    private ResultActions upload(User user, UUID id, UUID key, byte[] bytes, String filename)
+            throws Exception {
+        return mvc.perform(
+                multipart(ROOT + "/" + id + "/attachments")
+                        .file(new MockMultipartFile("file", filename, "text/plain", bytes))
+                        .secure(true)
+                        .cookie(user.session())
+                        .header("Origin", "https://localhost")
+                        .header("X-CSRF-Token", user.csrf())
+                        .header("Idempotency-Key", key.toString()));
+    }
+
+    @Test
+    void uploadsPrivateProofWithIdempotentReceiptAndChecksOwnershipOnDownload() throws Exception {
+        UUID application = create(me, portal());
+        byte[] pdf = "%PDF-1.7\nprivate proof".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        UUID key = UUID.randomUUID();
+
+        var uploaded = upload(me, application, key, pdf, "proof.pdf");
+        var receipt = json(uploaded, 201);
+        UUID attachment = UUID.fromString(receipt.get("attachment_id").asString());
+        uploaded.andExpect(
+                header().string(
+                                "Location",
+                                "/api/v1/claims/" + application + "/attachments/" + attachment));
+
+        var replay = json(upload(me, application, key, pdf, "proof.pdf"), 201);
+        assertThat(replay.get("attachment_id").asString()).isEqualTo(attachment.toString());
+        json(upload(me, application, key, "%PDF-1.7\nchanged".getBytes(), "proof.pdf"), 409);
+
+        var downloaded =
+                mvc.perform(
+                                get(ROOT + "/" + application + "/attachments/" + attachment)
+                                        .secure(true)
+                                        .cookie(me.session()))
+                        .andExpect(status().isOk())
+                        .andExpect(header().string("Content-Type", "application/pdf"))
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsByteArray();
+        assertThat(downloaded).isEqualTo(pdf);
+        json(
+                mvc.perform(
+                        get(ROOT + "/" + application + "/attachments/" + attachment)
+                                .secure(true)
+                                .cookie(other.session())),
+                404);
+
+        json(
+                mvc.perform(
+                        get(ROOT + "/" + application + "/attachments/" + attachment)
+                                .secure(true)
+                                .cookie(reviewer.session())),
+                404);
+    }
+
+    @Test
+    void rejectsMultipleProofPartsBeforeWritingAnAttachment() throws Exception {
+        UUID application = create(me, portal());
+        byte[] pdf = "%PDF-1.7\nprivate proof".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        var response =
+                mvc.perform(
+                        multipart(ROOT + "/" + application + "/attachments")
+                                .file(
+                                        new MockMultipartFile(
+                                                "file", "one.pdf", "application/pdf", pdf))
+                                .file(
+                                        new MockMultipartFile(
+                                                "file", "two.pdf", "application/pdf", pdf))
+                                .secure(true)
+                                .cookie(me.session())
+                                .header("Origin", "https://localhost")
+                                .header("X-CSRF-Token", me.csrf())
+                                .header("Idempotency-Key", UUID.randomUUID().toString()));
+        json(response, 400);
+        assertThat(
+                        jdbc.sql("SELECT count(*) FROM claim_attachment WHERE application_id=?")
+                                .param(application)
+                                .query(Integer.class)
+                                .single())
+                .isZero();
+    }
+
+    @Test
+    void storageFailureReturns503KeepsDraftAndAllowsRetry() throws Exception {
+        UUID application = create(me, portal());
+        byte[] pdf = "%PDF-1.7\nprivate proof".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        UUID key = UUID.randomUUID();
+        Path proof = storageRoot.resolve("proof");
+        Path unavailable = storageRoot.resolve("proof-disabled");
+        Files.move(proof, unavailable);
+        try {
+            json(upload(me, application, key, pdf, "proof.pdf"), 503);
+            var detail = read(me, "/" + application, 200);
+            assertThat(detail.at("/claim/state").asText()).isEqualTo("draft");
+            assertThat(detail.at("/draft_version").asLong()).isZero();
+            assertThat(
+                            jdbc.sql("SELECT count(*) FROM claim_attachment WHERE application_id=?")
+                                    .param(application)
+                                    .query(Integer.class)
+                                    .single())
+                    .isZero();
+        } finally {
+            Files.move(unavailable, proof);
+        }
+        json(upload(me, application, key, pdf, "proof.pdf"), 201);
+    }
+
+    @Test
+    void reviewerCannotDownloadSubmittedProofAfterApplicationIsWithdrawn() throws Exception {
+        UUID application = create(me, portal());
+        byte[] pdf = "%PDF-1.7\nprivate proof".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        JsonNode receipt = json(upload(me, application, UUID.randomUUID(), pdf, "proof.pdf"), 201);
+        UUID attachment = UUID.fromString(receipt.get("attachment_id").asString());
+        submit(application, me, attachment);
+
+        mvc.perform(
+                        get(ROOT + "/" + application + "/attachments/" + attachment)
+                                .secure(true)
+                                .cookie(reviewer.session()))
+                .andExpect(status().isOk());
+
+        advance(application, "withdrawn");
+
+        json(
+                mvc.perform(
+                        get(ROOT + "/" + application + "/attachments/" + attachment)
+                                .secure(true)
+                                .cookie(reviewer.session())),
+                404);
+        mvc.perform(
+                        get(ROOT + "/" + application + "/attachments/" + attachment)
+                                .secure(true)
+                                .cookie(me.session()))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void rejectsForgedTypesAndUploadsOutsideDraftStates() throws Exception {
+        UUID application = create(me, portal());
+        var forged =
+                upload(me, application, UUID.randomUUID(), "not a pdf".getBytes(), "proof.pdf");
+        json(forged, 415);
+
+        UUID someoneElsesApplication = create(other, portal());
+        json(
+                upload(
+                        me,
+                        someoneElsesApplication,
+                        UUID.randomUUID(),
+                        "%PDF-x".getBytes(),
+                        "proof.pdf"),
+                403);
     }
 
     @Test
@@ -336,6 +495,10 @@ class ClaimDraftIT {
     }
 
     private void submit(UUID id, User owner) {
+        submit(id, owner, null);
+    }
+
+    private void submit(UUID id, User owner, UUID attachment) {
         jdbc.sql(
                         """
                 INSERT INTO claim_submission(application_id,applicant_id,material_version,request_key,
@@ -344,6 +507,12 @@ class ClaimDraftIT {
                 """)
                 .params(id, owner.id(), UUID.randomUUID().toString())
                 .update();
+        if (attachment != null)
+            jdbc.sql(
+                            "INSERT INTO submission_attachment(application_id,material_version,position_no,attachment_id) "
+                                    + "VALUES (?,1,1,?)")
+                    .params(id, attachment)
+                    .update();
         jdbc.sql(
                         "UPDATE claim_application SET state='submitted',version=version+1,statement='original' WHERE id=?")
                 .param(id)
@@ -369,7 +538,20 @@ class ClaimDraftIT {
         var id = create(me, portal);
         var own = create(reviewer, portal());
         var draft = create(other, portal());
-        submit(id, me);
+        byte[] pdf = "%PDF-1.7\nreviewer".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        var upload = json(upload(me, id, UUID.randomUUID(), pdf, "proof.pdf"), 201);
+        UUID attachment = UUID.fromString(upload.get("attachment_id").asString());
+        submit(id, me, attachment);
+        var reviewerDownload =
+                mvc.perform(
+                                get(ROOT + "/" + id + "/attachments/" + attachment)
+                                        .secure(true)
+                                        .cookie(reviewer.session()))
+                        .andExpect(status().isOk())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsByteArray();
+        assertThat(reviewerDownload).isEqualTo(pdf);
         submit(own, reviewer);
         assertPendingQueue(id, own, draft, "submitted");
         advance(id, "verifying");

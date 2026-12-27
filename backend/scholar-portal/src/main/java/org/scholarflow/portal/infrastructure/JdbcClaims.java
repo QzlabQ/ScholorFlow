@@ -2,7 +2,9 @@ package org.scholarflow.portal.infrastructure;
 
 import static org.scholarflow.common.api.ApplicationError.Code.*;
 
+import java.util.Set;
 import java.util.UUID;
+import org.scholarflow.common.api.ObjectReference;
 import org.scholarflow.portal.api.Claims;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Isolation;
@@ -12,6 +14,8 @@ import tools.jackson.databind.ObjectMapper;
 
 @Transactional(propagation = Propagation.MANDATORY)
 class JdbcClaims implements Claims {
+    private static final Set<String> PROOF_MEDIA_TYPES =
+            Set.of("application/pdf", "image/jpeg", "image/png");
     private final JdbcClient jdbc;
     private final ObjectMapper mapper;
     private final ClaimQueries queries;
@@ -128,6 +132,91 @@ class JdbcClaims implements Claims {
         verifySession(actor);
         store(actor, applicationId, draft);
         return receipt(applicationId);
+    }
+
+    @Override
+    public Attachment addAttachment(
+            Actor actor,
+            UUID applicationId,
+            UUID attachmentId,
+            String mediaType,
+            int sizeBytes,
+            ObjectReference reference) {
+        verifySession(actor);
+        if (!PROOF_MEDIA_TYPES.contains(mediaType)
+                || sizeBytes < 1
+                || sizeBytes > 10 * 1024 * 1024
+                || reference.area() != ObjectReference.Area.PROOF) {
+            throw new Failure(INVALID_INPUT, "证明格式或大小无效");
+        }
+        jdbc.sql(
+                        """
+                        INSERT INTO claim_attachment
+                            (id,application_id,applicant_id,raw_ref,media_type,size_bytes)
+                        VALUES (:id,:application,:applicant,:ref,:media,:size)
+                        """)
+                .param("id", attachmentId)
+                .param("application", applicationId)
+                .param("applicant", actor.accountId())
+                .param("ref", reference.key())
+                .param("media", mediaType)
+                .param("size", sizeBytes)
+                .update();
+        return new Attachment(attachmentId, applicationId, mediaType, sizeBytes, reference);
+    }
+
+    @Override
+    public long lockAttachmentUpload(Actor actor, UUID applicationId) {
+        verifySession(actor);
+        var locked =
+                jdbc.sql(
+                                "SELECT state,version FROM claim_application "
+                                        + "WHERE id=? AND applicant_id=? FOR UPDATE")
+                        .params(applicationId, actor.accountId())
+                        .query(
+                                (rs, row) ->
+                                        new Object[] {rs.getString("state"), rs.getLong("version")})
+                        .optional()
+                        .orElseThrow(ClaimQueries::missing);
+        String state = (String) locked[0];
+        if (!state.equals("draft") && !state.equals("rejected"))
+            throw new Failure(CONFLICT, "当前申请状态不允许上传证明");
+        return (long) locked[1];
+    }
+
+    @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Attachment readableAttachment(Actor actor, UUID applicationId, UUID attachmentId) {
+        boolean reviewer = verifySession(actor);
+        return jdbc.sql(
+                        """
+                        SELECT a.id,a.application_id,a.media_type,a.size_bytes,a.raw_ref
+                        FROM claim_attachment a
+                        JOIN claim_application c ON c.id=a.application_id
+                        WHERE a.application_id=:application AND a.id=:attachment
+                          AND (c.applicant_id=:actor OR (:reviewer
+                            AND c.state IN ('submitted','verifying','reviewing','approved','rejected')
+                            AND EXISTS (
+                            SELECT FROM submission_attachment sa
+                            WHERE sa.application_id=a.application_id
+                              AND sa.attachment_id=a.id)))
+                        """)
+                .param("application", applicationId)
+                .param("attachment", attachmentId)
+                .param("actor", actor.accountId())
+                .param("reviewer", reviewer)
+                .query(
+                        (rs, row) ->
+                                new Attachment(
+                                        rs.getObject("id", UUID.class),
+                                        rs.getObject("application_id", UUID.class),
+                                        rs.getString("media_type"),
+                                        rs.getInt("size_bytes"),
+                                        new ObjectReference(
+                                                ObjectReference.Area.PROOF,
+                                                rs.getString("raw_ref"))))
+                .optional()
+                .orElseThrow(ClaimQueries::missing);
     }
 
     private void store(Actor actor, UUID id, Draft draft) {

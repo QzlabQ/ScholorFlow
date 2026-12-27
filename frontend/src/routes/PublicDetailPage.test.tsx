@@ -55,6 +55,7 @@ it('缺失或受保护字段显示说明，关联机构可继续查看', async (
   openPage('/scholars/00000000-0000-4000-8000-000000000012')
   await waitFor(() => expect(screen.getByRole('heading', { name: '陈之远' })).toBeTruthy())
   expect(screen.getAllByText('未公开或未提供').length).toBeGreaterThan(0)
+  expect(screen.queryByRole('heading', { name: '个人门户' })).toBeNull()
 })
 
 it('机构详情可进入上级机构并检索本机构成果', async () => {

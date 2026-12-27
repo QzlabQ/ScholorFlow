@@ -330,11 +330,14 @@ export function createMockFetch(scenario: MockScenario): typeof fetch {
           return (right.year ?? -1) - (left.year ?? -1)
         })
       }
+      const visibleWorks = filtered.filter(
+        (item): item is Schema['Work'] => item.entity_type === 'achievement',
+      )
       const typeBuckets = workTypes
         .map((type) => ({
           key: type,
           label: { paper: '论文', project: '项目', patent: '专利', award: '奖励' }[type],
-          count: works.filter((item) => item.type === type).length,
+          count: visibleWorks.filter((item) => item.type === type).length,
         }))
         .filter((bucket) => bucket.count > 0)
       const body: Schema['SearchPage'] = {
@@ -347,17 +350,19 @@ export function createMockFetch(scenario: MockScenario): typeof fetch {
         entity_type: entity,
         facets: {
           type: typeBuckets,
-          year: [...new Set(works.flatMap((item) => (item.year === null ? [] : [item.year])))]
+          year: [
+            ...new Set(visibleWorks.flatMap((item) => (item.year === null ? [] : [item.year]))),
+          ]
             .sort((left, right) => right - left)
             .map((year) => ({
               key: String(year),
               label: `${year} 年`,
-              count: works.filter((item) => item.year === year).length,
+              count: visibleWorks.filter((item) => item.year === year).length,
             })),
           institution_id: institutions.map((item) => ({
             key: item.institution_id,
             label: item.name,
-            count: works.filter((work) =>
+            count: visibleWorks.filter((work) =>
               work.institutions.some((value) => value.id === item.institution_id),
             ).length,
           })),

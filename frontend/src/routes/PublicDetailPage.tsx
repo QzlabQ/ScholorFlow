@@ -373,18 +373,6 @@ function ScholarView({
             <dd>{date(scholar.updated_at)}</dd>
           </dl>
         </section>
-        {scholar.portal_id && (
-          <section className="detail-section">
-            <h2>个人门户</h2>
-            <Link
-              className="text-primary hover:underline"
-              state={returnState}
-              to={`/scholars/${scholar.scholar_id}${search}`}
-            >
-              查看该学者公开资料
-            </Link>
-          </section>
-        )}
         <section className="detail-section">
           <h2>相关检索</h2>
           <Link

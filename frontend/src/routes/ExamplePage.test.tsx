@@ -33,11 +33,15 @@ it('支持关键词检索、对象切换、分面筛选和条件变化回第一�
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: '知识图谱' } })
   fireEvent.click(screen.getByRole('button', { name: '检索' }))
   await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(1))
+  expect(screen.getAllByText('论文')[0]?.parentElement?.textContent).toContain('1')
+  expect(screen.queryByText('项目')).toBeNull()
   fireEvent.click(screen.getByRole('tab', { name: '学者' }))
   await waitFor(() => expect(screen.getByText(/没有匹配项/)).toBeTruthy())
   expect(screen.getByTestId('current-location').textContent).toContain('page=1')
-  expect(screen.getByTestId('current-location').textContent).toContain(
-    'snapshot_token=00000000-0000-4000-8000-000000000099',
+  await waitFor(() =>
+    expect(screen.getByTestId('current-location').textContent).toContain(
+      'snapshot_token=00000000-0000-4000-8000-000000000099',
+    ),
   )
 })
 

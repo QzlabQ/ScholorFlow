@@ -36,6 +36,19 @@ public record ProcessingResult(
         Text.require(ruleVersion, "ruleVersion", 200);
     }
 
+    /** 交给成果写入程序前，用数据库分配的原件版本编号替换读取器提供的编号。 */
+    public ProcessingResult withOriginalId(UUID id) {
+        if (normalizedRecord == null) return this;
+        return new ProcessingResult(
+                location,
+                status,
+                normalizedRecord.withOriginalId(id),
+                warnings,
+                errors,
+                rawRecordRef,
+                ruleVersion);
+    }
+
     public enum Status {
         ACCEPTED,
         REJECTED,

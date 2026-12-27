@@ -107,7 +107,10 @@ class SourceFileReaderTest {
 
     @Test
     void singleShortRowIsTraceable() throws IOException {
-        var batch = read(source(PAPER, CSV), HEADER + "short\n");
+        var batch =
+                read(
+                        source(PAPER, CSV),
+                        "title,source_name,file_version,source_url,authors\nshort\n");
         assertEquals(1, batch.rejected().size());
         assertEquals("short", saved.getFirst().fields().get(0).asString());
     }
@@ -236,7 +239,7 @@ class SourceFileReaderTest {
                 "\ufeff"
                         + HEADER
                         + ROW.replace("test", "\"line1\nline2\"")
-                        + "short\n"
+                        + "模拟D02\n"
                         + ROW.repeat(99);
         try (var reader = open(source, contents)) {
             var first = next(reader).orElseThrow();
@@ -404,13 +407,26 @@ class SourceFileReaderTest {
                         "模拟D02,v2,https://data.invalid/p,test\n",
                         "模拟D05,sim-v1,https://data.invalid/p,test\n",
                         ",v2,https://data.invalid/p,test\n",
-                        "模拟D02,v2,https://data.invalid/p,test,A|B,extra\n")) {
+                        "模拟D02,v2,https://data.invalid/p,test,A|B,extra\n",
+                        "模拟D05\n")) {
             try (var reader = open(source(PAPER, CSV), HEADER + ROW + bad + ROW)) {
                 var failure = assertThrows(StructureException.class, () -> next(reader));
                 assertEquals(2, failure.position().ordinal());
                 assertThrows(IllegalStateException.class, () -> next(reader));
                 assertTrue(saved.isEmpty());
             }
+        }
+        String versionFirst = "file_version,source_name,source_url,title,authors\n";
+        try (var reader =
+                open(
+                        source(PAPER, CSV),
+                        versionFirst
+                                + "sim-v1,模拟D02,https://data.invalid/p,test,A|B\n"
+                                + "sim-v2\n")) {
+            var failure = assertThrows(StructureException.class, () -> next(reader));
+            assertEquals(2, failure.position().ordinal());
+            assertThrows(IllegalStateException.class, () -> next(reader));
+            assertTrue(saved.isEmpty());
         }
         String reordered = "source_name,source_url,title,authors,file_version\n";
         try (var reader =
@@ -426,10 +442,11 @@ class SourceFileReaderTest {
         var batch =
                 read(
                         source(PAPER, CSV),
-                        HEADER + "模拟D02,sim-v1,https://data.invalid/p,test\n" + ROW);
-        assertEquals(List.of(1), batch.rejected().stream().map(r -> r.location().rowNo()).toList());
+                        HEADER + "模拟D02,sim-v1,https://data.invalid/p,test\n" + "模拟D02\n" + ROW);
         assertEquals(
-                List.of(2),
+                List.of(1, 2), batch.rejected().stream().map(r -> r.location().rowNo()).toList());
+        assertEquals(
+                List.of(3),
                 batch.input().orElseThrow().rows().stream()
                         .map(ProcessingBatch.Row::rowNo)
                         .toList());

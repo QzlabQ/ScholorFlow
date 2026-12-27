@@ -101,12 +101,10 @@ public final class SourceFileReader implements Closeable {
             CSVRecord row = nextCsv();
             if (row == null) return null;
             if (row.size() != header.size()) {
-                if (row.size() > 1) {
-                    checkIdentity(
-                            column(row, "source_name"),
-                            column(row, "file_version"),
-                            new Position(source, ordinal + 1));
-                }
+                checkIdentity(
+                        column(row, "source_name"),
+                        column(row, "file_version"),
+                        new Position(source, ordinal + 1));
                 return JSON.valueToTree(row.toList());
             }
             var fields = JSON.createObjectNode();
@@ -228,7 +226,7 @@ public final class SourceFileReader implements Closeable {
 
     private String column(CSVRecord row, String key) {
         int index = header.indexOf(key);
-        return index < row.size() ? row.get(index) : "";
+        return index >= 0 && index < row.size() ? row.get(index) : "";
     }
 
     private void checkIdentity(String name, String version, Position position)

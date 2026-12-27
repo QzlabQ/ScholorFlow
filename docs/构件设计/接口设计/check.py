@@ -96,6 +96,28 @@ negative.extend([
 cookie=api['components']['securitySchemes']['cookieAuth']
 assert cookie['in']=='cookie' and cookie['name']=='__Host-sf_session'
 for name,case in negative:check(schema(name),case,False)
+assert ops['candidates'][2]['x-access']==ops['matchDetail'][2]['x-access']=='审核人或管理员'
+assert all(status in ops['matchDetail'][2]['responses'] for status in ('401','403','404'))
+match_id='00000000-0000-4000-8000-000000000054'
+left_id='00000000-0000-4000-8000-000000000055'
+right_id='00000000-0000-4000-8000-000000000056'
+candidate=dict(candidate_id=match_id,entity_type='scholar',left_id=left_id,right_id=right_id,
+               score=0.85,algorithm_version='match-v1',decision='pending',evidence_level='conflict')
+left_original=dict(object_id=left_id,kind='scholar',label='张明',version=2,
+                   identifiers=[dict(type='orcid',value='0000-0002-1825-0097')],authors=[],institutions=[],affiliations=[])
+right_original=dict(object_id=right_id,kind='scholar',label='张明',version=3,
+                    identifiers=[dict(type='orcid',value='0000-0001-5109-3700')],authors=[],institutions=[],affiliations=[])
+match_detail=dict(request_id=match_id,schema_version='1.0',candidate=candidate,
+                  left_label='张明',right_label='张明',left_original=left_original,
+                  right_original=right_original,missing_left=['COAUTHOR'],missing_right=[],
+                  evidence_summary='同名，但 ORCID 冲突，等待人工核实。',
+                  feature_scores=[dict(feature='NAME',score=1),dict(feature='ORCID',score=0)],
+                  left_version=2,right_version=3,conflicts=['ORCID'])
+check(schema('MatchDetail'),match_detail)
+check(schema('Candidates'),dict(request_id=match_id,schema_version='1.0',items=[candidate],
+                                total=1,page=1,page_size=20,has_next=False))
+check(schema('MatchDetail'),{k:v for k,v in match_detail.items() if k!='right_original'},False)
+check(schema('MatchDetail'),dict(match_detail,left_original=dict(left_original,raw_ref='private-object')),False)
 for n in [0,101]:check(api['components']['parameters']['Size']['schema'],n,False)
 cnt=get('getTask')['counts']
 assert cnt['processed_count']==sum(cnt[k+'_count'] for k in ('accepted','rejected','duplicate','held'))
@@ -108,4 +130,4 @@ assert recovery[0]['body']['version']==recovery[1]['body']['current_version']==5
 assert recovery[2]['body']['counts']['processed_count']==recovery[3]['body']['counts']['processed_count']==180
 assert recovery[2]['body']['counts']['sync_pending']==5 and recovery[3]['body']['counts']['sync_pending']==0
 assert not recovery[4]['body']['items'] and recovery[4]['body']['has_next']
-print(f"OpenAPI {api['openapi']}  {len(ops)} operations, {len(fixtures)} successes, {len(errs)} errors, {len(negative)+2} invalid samples rejected, {len(recovery)} transition responses")
+print(f"OpenAPI {api['openapi']}  {len(ops)} operations, {len(fixtures)+2} successes, {len(errs)} errors, {len(negative)+4} invalid samples rejected, {len(recovery)} transition responses")

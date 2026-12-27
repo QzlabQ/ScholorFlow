@@ -18,7 +18,7 @@ jobs:
   deepseek-review:
     name: deepseek-review
     runs-on: [self-hosted, deepseek]
-    timeout-minutes: 5
+    timeout-minutes: 8
     # 公开仓库使用自托管 runner 时，仅运行本仓库分支的 PR，避免 fork PR 在本机执行代码。
     if: >-
       github.event_name == 'workflow_dispatch' ||

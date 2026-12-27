@@ -56,23 +56,37 @@ SYSTEM_PROMPT = (
 )
 
 
+def extract_json_object(content: str) -> dict[str, Any]:
+    text = content.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end > start:
+        text = text[start : end + 1]
+    return json.loads(text)
+
+
 def deepseek_chat(
     prompt: str,
     api_key: str,
     base_url: str = "https://api.deepseek.com",
     model: str = "deepseek-chat",
-    timeout: int = 90,
+    timeout: int = 180,
 ) -> dict[str, Any]:
     url = base_url.rstrip("/") + "/chat/completions"
-    payload = {
+    payload: dict[str, Any] = {
         "model": model,
         "temperature": 0.1,
-        "response_format": {"type": "json_object"},
+        "stream": False,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": prompt},
         ],
     }
+    if os.environ.get("DEEPSEEK_JSON_MODE", "1").strip() != "0":
+        payload["response_format"] = {"type": "json_object"}
     req = urllib.request.Request(
         url,
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -82,11 +96,15 @@ def deepseek_chat(
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    print(f"调用模型接口：model={model}，prompt={len(prompt)} chars，timeout={timeout}s")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        detail = err.read().decode("utf-8", errors="replace")[:500]
+        raise RuntimeError(f"模型接口返回 HTTP {err.code}: {detail}") from err
     content = data["choices"][0]["message"]["content"]
-    parsed = json.loads(content)
-    return normalize_review(parsed)
+    return normalize_review(extract_json_object(content))
 
 
 def normalize_review(raw: dict[str, Any]) -> dict[str, Any]:
@@ -313,7 +331,14 @@ def main() -> int:
             f"改动文件:\n{file_summary}\n\n"
             f"Diff:\n<<<DIFF\n{filtered}\nDIFF>>>"
         )
-        review = deepseek_chat(prompt, api_key=api_key, base_url=base_url, model=model)
+        timeout_s = int(os.environ.get("DEEPSEEK_TIMEOUT", "180").strip() or "180")
+        review = deepseek_chat(
+            prompt,
+            api_key=api_key,
+            base_url=base_url,
+            model=model,
+            timeout=timeout_s,
+        )
 
     comment = format_comment(review, head_sha, model, truncated, doc_hits)
     upsert_sticky_comment(repo, pr_number, token, comment)

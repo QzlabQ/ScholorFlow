@@ -1,11 +1,29 @@
 import { expect, test } from '@playwright/test'
+import type { components } from '../../src/api/generated/schema'
 
 test.use({ viewport: { width: 1080, height: 720 } })
+
+const account = {
+  account_id: crypto.randomUUID(),
+  login_name: 'workspace77',
+  roles: ['admin', 'researcher'],
+} satisfies components['schemas']['Account']
+
+test.beforeEach(async ({ page }) => {
+  const expiresAt = new Date(Date.now() + 2 * 3600000).toISOString()
+  await page.route('**/api/v1/sessions/current', (route) => {
+    const id = route.request().headers()['x-request-id'] ?? ''
+    return route.fulfill({
+      headers: { 'X-Request-Id': id, 'X-Schema-Version': '1.0', 'Cache-Control': 'no-store' },
+      json: { request_id: id, schema_version: '1.0', account, expires_at: expiresAt },
+    })
+  })
+})
 
 test('检索首页可以进入工作区，切换栏目不继承筛选和页码', async ({ page, baseURL }) => {
   await page.goto(new URL('/?kind=论文', baseURL ?? 'http://127.0.0.1:5173').href)
   await expect(page.getByRole('article')).toHaveCount(2)
-  await page.getByRole('link', { name: '管理工作区预览' }).click()
+  await page.getByRole('link', { name: '工作区', exact: true }).click()
   await page.getByRole('link', { name: '采集任务' }).click()
   const filter = page.getByRole('textbox', { name: '按编号或名称筛选' })
   await filter.fill('SF-2026')
@@ -18,7 +36,8 @@ test('检索首页可以进入工作区，切换栏目不继承筛选和页码',
   await expect(page.getByRole('button', { name: '上一页' })).toBeDisabled()
   await expect(page.getByRole('button', { name: '预览错误' })).toBeInViewport()
   await page.getByRole('link', { name: '返回前台' }).click()
-  await page.getByRole('link', { name: '个人工作区预览' }).click()
+  await page.getByRole('button', { name: account.login_name }).click()
+  await page.getByRole('link', { name: '个人工作区' }).click()
   await expect(page.getByRole('heading', { name: '个人门户' })).toBeVisible()
 })
 

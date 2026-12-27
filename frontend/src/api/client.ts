@@ -198,6 +198,10 @@ export function createApiClient({
     }
 
     return {
+      // 注册页需要区分防伪值获取失败与注册请求发出后响应丢失。
+      get sent() {
+        return sent
+      },
       send(signal?: AbortSignal) {
         // abort() 同步生效，旧请求可能在用户重试之后才结束。
         const retryCancelled = activeSignal?.aborted && (!sent || replayable)

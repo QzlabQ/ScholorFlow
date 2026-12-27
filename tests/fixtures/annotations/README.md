@@ -98,7 +98,7 @@ JSON Lines 中的每条意见都保留原文件名和行号。暂定数据仅用
 
 ## 匹配质量评测
 
-评测程序为 [`match_quality.py`](../../../scripts/data/match_quality.py)，预测由 `scholar-processing` 的 `AnnotationPredictionTest` 调用实际清洗和匹配实现生成。先用调参集输出和已确定的[配置](quality-rules.json)生成冻结记录，再用留出集输出计算成果与学者各自的推荐准确率、召回率、每百对人工复核量，并列出错误推荐和遗漏的样本编号。冻结记录和报告放在本地 `.local/quality/` 中，保留不同评测轮次；程序不会覆盖已有文件。完成双人复核的 `reviewed/final/manifest.json`、`tuning.jsonl`、`holdout.jsonl` 是输入依据。
+评测程序为 [`match_quality.py`](../../../scripts/data/match_quality.py)，预测由 `scholar-processing` 的显式入口 `AnnotationPredictionExport` 调用实际清洗和匹配实现生成；普通测试不会运行文件导出。先用调参集输出和已确定的[配置](quality-rules.json)生成冻结记录，再用留出集输出计算成果与学者各自的推荐准确率、召回率、每百对人工复核量，并列出错误推荐和遗漏的样本编号。冻结记录和报告放在本地 `.local/quality/` 中，保留不同评测轮次；程序不会覆盖已有文件。完成双人复核的 `reviewed/final/manifest.json`、`tuning.jsonl`、`holdout.jsonl` 是输入依据。
 
 匹配程序为每一对输出一行 JSON，调参集与留出集分别保存。每行包含 `pair_id`、`kind`、布尔值 `candidate`、布尔值 `needs_review` 和 `algorithm_version`。`candidate` 表示推荐同一对象，`needs_review` 表示这一对进入人工复核工作量。`high` 和 `review` 等级既推荐又计复核；互斥标识的 `conflict` 等级只计复核，不推荐同一对象。输出需覆盖相应分组的全部样本，算法版本须与冻结记录一致。以下两行仅说明格式，编号须换成实际标注文件中的编号：
 
@@ -111,7 +111,7 @@ JSON Lines 中的每条意见都保留原文件名和行号。暂定数据仅用
 
 ```powershell
 Push-Location backend
-.\mvnw.cmd -B -ntp -pl scholar-processing -am -Dtest=AnnotationPredictionTest -Dsurefire.failIfNoSpecifiedTests=false -DforkCount=0 -Dquality.input=../tests/fixtures/annotations/reviewed/final/tuning.jsonl -Dquality.output=../.local/quality/tuning-predictions.jsonl test
+.\mvnw.cmd -B -ntp -pl scholar-processing -am -Dtest=AnnotationPredictionExport -Dsurefire.failIfNoSpecifiedTests=false -DforkCount=0 -Dquality.input=../tests/fixtures/annotations/reviewed/final/tuning.jsonl -Dquality.output=../.local/quality/tuning-predictions.jsonl test
 Pop-Location
 python scripts/data/match_quality.py freeze --annotations tests/fixtures/annotations/reviewed/final --predictions .local/quality/tuning-predictions.jsonl --config tests/fixtures/annotations/quality-rules.json --version match-v1 --output .local/quality/frozen.json
 ```
@@ -120,7 +120,7 @@ python scripts/data/match_quality.py freeze --annotations tests/fixtures/annotat
 
 ```powershell
 Push-Location backend
-.\mvnw.cmd -B -ntp -pl scholar-processing -am -Dtest=AnnotationPredictionTest -Dsurefire.failIfNoSpecifiedTests=false -DforkCount=0 -Dquality.input=../tests/fixtures/annotations/reviewed/final/holdout.jsonl -Dquality.output=../.local/quality/holdout-predictions.jsonl test
+.\mvnw.cmd -B -ntp -pl scholar-processing -am -Dtest=AnnotationPredictionExport -Dsurefire.failIfNoSpecifiedTests=false -DforkCount=0 -Dquality.input=../tests/fixtures/annotations/reviewed/final/holdout.jsonl -Dquality.output=../.local/quality/holdout-predictions.jsonl test
 Pop-Location
 python scripts/data/match_quality.py evaluate --annotations tests/fixtures/annotations/reviewed/final --predictions .local/quality/holdout-predictions.jsonl --config tests/fixtures/annotations/quality-rules.json --frozen .local/quality/frozen.json --output .local/quality/report.json
 ```

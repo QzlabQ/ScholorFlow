@@ -9,6 +9,7 @@ import org.scholarflow.auth.api.UnauthenticatedException;
 import org.scholarflow.common.api.AuditWriteException;
 import org.scholarflow.common.api.RequestContext;
 import org.scholarflow.portal.api.Claims;
+import org.scholarflow.portal.api.PortalReads;
 import org.scholarflow.web.infrastructure.AuditFailures;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -91,6 +92,8 @@ final class ApiAdvice implements ResponseBodyAdvice<Object> {
                 switch (error) {
                     case ApiFailure expected -> expected;
                     case Claims.Failure claim -> new ApiFailure(claim.code(), claim.getMessage());
+                    case PortalReads.Incomplete ignored ->
+                            new ApiFailure(SERVICE_UNAVAILABLE, "公开资料缺少可展示的出处");
                     case LoginNameTakenException ignored -> new ApiFailure(CONFLICT, "登录名已被使用");
                     case UnauthenticatedException ignored ->
                             new ApiFailure(UNAUTHENTICATED, "需要登录或登录信息无效");

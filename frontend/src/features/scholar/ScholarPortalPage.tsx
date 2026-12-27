@@ -166,7 +166,10 @@ export function ScholarPortalPage() {
                       '机构未提供'}
                   </p>
                   <p className="mt-1 text-muted">
-                    研究方向：{portal.scholar.research_area || '未提供'}
+                    研究方向：
+                    {portal.research_area_display_status === 'protected'
+                      ? '受保护'
+                      : portal.scholar.research_area || '未提供'}
                   </p>
                 </div>
                 <div className="text-right">
@@ -279,11 +282,19 @@ export function ScholarPortalPage() {
                 <dl className="mt-4 space-y-4">
                   <div>
                     <dt className="text-muted">ORCID</dt>
-                    <dd>{portal.scholar.orcid || '未提供'}</dd>
+                    <dd>
+                      {portal.orcid_display_status === 'protected'
+                        ? '受保护'
+                        : portal.scholar.orcid || '未提供'}
+                    </dd>
                   </div>
                   <div>
                     <dt className="text-muted">研究方向</dt>
-                    <dd>{portal.scholar.research_area || '未提供'}</dd>
+                    <dd>
+                      {portal.research_area_display_status === 'protected'
+                        ? '受保护'
+                        : portal.scholar.research_area || '未提供'}
+                    </dd>
                   </div>
                 </dl>
                 <Link

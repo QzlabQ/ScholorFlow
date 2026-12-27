@@ -3,7 +3,7 @@
  * Do not make direct changes to the file.
  */
 
-// 接口定义文件摘要 (SHA-256) d6b6c2982799fb0832829a1def55313f00a7fd6ba5bf0a2ea4a137d2415655e1
+// 接口定义文件摘要 (SHA-256) 4822c8c82ba10195b025101b9b5a269ed8cf85cfabbb305aa685143cd6538e00
 
 export interface paths {
   '/sessions': {
@@ -1600,6 +1600,16 @@ export interface components {
       /** Format: uuid */
       portal_id: string
       scholar: components['schemas']['Scholar']
+      /**
+       * @description ORCID 的公开状态；missing 表示未提供，protected 表示已有资料但不公开。
+       * @enum {string}
+       */
+      orcid_display_status: 'public' | 'missing' | 'protected'
+      /**
+       * @description 研究方向的公开状态；missing 表示未提供，protected 表示已有资料但不公开。
+       * @enum {string}
+       */
+      research_area_display_status: 'public' | 'missing' | 'protected'
       claimed: boolean
       /** @description 当前对象的版本。 */
       version: number
@@ -3958,6 +3968,8 @@ export interface operations {
            *       "claimed": false,
            *       "version": 1,
            *       "visible_count": 1,
+           *       "orcid_display_status": "missing",
+           *       "research_area_display_status": "missing",
            *       "updated_at": "2026-11-15T09:30:00+08:00"
            *     }
            */

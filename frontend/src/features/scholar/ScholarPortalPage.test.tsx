@@ -41,6 +41,8 @@ it('访客看到公开分类、两位作者各自门户及申请入口；切换�
         claimed: false,
         version: 2,
         visible_count: 1,
+        orcid_display_status: 'missing',
+        research_area_display_status: 'missing',
         updated_at: '2026-12-01T00:00:00Z',
         scholar: {
           entity_type: 'scholar',

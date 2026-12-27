@@ -38,8 +38,16 @@ public record NormalizedRecord(
     }
 
     public NormalizedRecord withVersion(long version) {
+        return copy(recordId, version);
+    }
+
+    NormalizedRecord withOriginalId(UUID id) {
+        return copy(id, recordVersion);
+    }
+
+    private NormalizedRecord copy(UUID id, long version) {
         return new NormalizedRecord(
-                recordId,
+                id,
                 type,
                 title,
                 titleNormalized,

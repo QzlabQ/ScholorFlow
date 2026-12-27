@@ -248,6 +248,37 @@ class JdbcStatisticsRepositoryPostgresTest {
                         });
     }
 
+    @Test
+    void publicEpochChangeRecalculatesPreviouslyCachedStatistics() throws Exception {
+        StatisticsQuery query =
+                new StatisticsQuery(
+                        Metric.ACHIEVEMENT_COUNT,
+                        List.of(Dimension.TYPE),
+                        DomainMode.PRIMARY,
+                        null,
+                        null,
+                        Set.of(AchievementType.PROJECT),
+                        Set.of(),
+                        Set.of(),
+                        Set.of());
+
+        StatisticsResult first = service.statistics(query);
+        assertThat(service.statistics(query)).isSameAs(first);
+
+        long previousVersion = first.dataVersion();
+        try (Connection connection = dataSource.getConnection()) {
+            connection.setAutoCommit(false);
+            configureAudit(connection);
+            insertPublicWork(connection, "project", 2025, "版本变化后加入的项目");
+            connection.commit();
+        }
+
+        StatisticsResult refreshed = service.statistics(query);
+
+        assertThat(refreshed.dataVersion()).isGreaterThan(previousVersion);
+        assertThat(refreshed.sampleCount()).isEqualTo(first.sampleCount() + 1);
+    }
+
     private static UUID insertDataSource() throws SQLException {
         UUID id = UUID.randomUUID();
         try (Connection connection = dataSource.getConnection();

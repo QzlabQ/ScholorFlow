@@ -72,10 +72,19 @@ class JdbcPublicPortals implements PublicPortals {
 
     // 查询条件控制资格和计数。输出时再检查展示文字，不把 DOI、ORCID 等结构化标识当作电话。
     private static final Pattern CONTACT_TEXT = Pattern.compile("@|[0-9](?:[\\s.()/_-]*[0-9]){6}");
+    private static final Pattern DOI_VALUE =
+            Pattern.compile(
+                    "(?i)^(?:https?://(?:dx\\.)?doi\\.org/)?10\\.\\d{4,9}/[-._;():+~,A-Za-z0-9]+$");
+    private static final Pattern YEAR_RANGE =
+            Pattern.compile("(?:18|19|20)\\d{2}\\s*[-–—]\\s*(?:18|19|20)\\d{2}");
 
     private static boolean containsContact(String value) {
-        return value != null
-                && CONTACT_TEXT.matcher(Normalizer.normalize(value, Normalizer.Form.NFKC)).find();
+        if (value == null) return false;
+        String normalized = Normalizer.normalize(value, Normalizer.Form.NFKC);
+        if (DOI_VALUE.matcher(normalized).matches()) return false;
+        if (normalized.contains("@")) return true;
+        String withoutYearRanges = YEAR_RANGE.matcher(normalized).replaceAll("");
+        return CONTACT_TEXT.matcher(withoutYearRanges).find();
     }
 
     private static String display(String text, String fallback) {
@@ -325,7 +334,9 @@ class JdbcPublicPortals implements PublicPortals {
                                     authors.get(id),
                                     institutions.getOrDefault(id, List.of()),
                                     domains.getOrDefault(id, List.of()),
-                                    identifiers.getOrDefault(id, List.of()),
+                                    identifiers.getOrDefault(id, List.of()).stream()
+                                            .filter(identifier -> !containsContact(identifier))
+                                            .toList(),
                                     sources.get(id),
                                     rs.getLong("record_version"),
                                     rs.getTimestamp("updated_at").toInstant(),

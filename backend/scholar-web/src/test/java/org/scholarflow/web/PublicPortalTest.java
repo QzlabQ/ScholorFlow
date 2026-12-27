@@ -664,6 +664,35 @@ class PublicPortalTest {
     }
 
     @Test
+    void filtersContactLikeIdentifiersButKeepsYearRangeTitles() throws Exception {
+        var p = portal("Li");
+        var award = publish("award", 2025, p);
+        jdbc.sql("UPDATE award SET award_no='reader@example.invalid' WHERE achievement_id=?")
+                .param(award)
+                .update();
+        var paper = publish("paper", 2024, p);
+        tx.executeWithoutResult(
+                status -> {
+                    identity();
+                    jdbc.sql(
+                                    "UPDATE achievement SET title='Research trends (2015-2024)', record_version=record_version+1 WHERE id=?")
+                            .param(paper)
+                            .update();
+                });
+
+        var page = get(p + "/achievements", 200);
+        assertThat(page.path("total").asLong()).isEqualTo(2);
+        var items = page.path("items");
+        assertThat(items.toString()).doesNotContain("reader@example.invalid");
+        assertThat(items.toString()).contains("Research trends (2015-2024)");
+        for (JsonNode item : items) {
+            if (item.path("achievement_id").asText().equals(award.toString())) {
+                assertThat(item.path("identifiers")).isEmpty();
+            }
+        }
+    }
+
+    @Test
     void flattensNestedArraysWithoutLosingValidLabels() throws Exception {
         var p = portal("Test");
         var work = publish("paper", 2025, p);

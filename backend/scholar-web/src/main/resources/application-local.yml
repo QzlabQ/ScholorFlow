@@ -1,3 +1,12 @@
+server:
+  forward-headers-strategy: native
+  tomcat:
+    remoteip:
+      # Vite 通过 127.0.0.1 连接，保留浏览器请求的 Host。
+      internal-proxies: 127.0.0.1/32
+      protocol-header: X-Forwarded-Proto
+      port-header: X-Forwarded-Port
+
 spring:
   datasource:
     url: jdbc:postgresql://${SF_DB_HOST}:${SF_DB_PORT}/${SF_DB_NAME}

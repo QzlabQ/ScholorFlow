@@ -70,6 +70,17 @@ class AccountPersistenceTest {
         try (var connection = dataSource.getConnection();
                 var statement = connection.createStatement()) {
             connection.setAutoCommit(false);
+            Path migrations =
+                    Path.of(
+                                    AccountPersistenceTest.class
+                                            .getProtectionDomain()
+                                            .getCodeSource()
+                                            .getLocation()
+                                            .toURI())
+                            .getParent()
+                            .getParent()
+                            .getParent()
+                            .resolve("db/migration");
             for (String file :
                     new String[] {
                         "V001__initial_schema.sql",
@@ -80,7 +91,7 @@ class AccountPersistenceTest {
                         "V006__cache_epoch.sql",
                         "V007__session_revocation_clock.sql"
                     }) {
-                statement.execute(Files.readString(Path.of("../db/migration", file)));
+                statement.execute(Files.readString(migrations.resolve(file)));
                 connection.commit();
             }
         }

@@ -1,0 +1,57 @@
+{
+  "version": "sim-annotations-v1",
+  "simulated": true,
+  "counts": {
+    "tuning": {
+      "achievement": {
+        "different": 72,
+        "same": 68
+      },
+      "scholar": {
+        "same": 75,
+        "different": 65
+      }
+    },
+    "holdout": {
+      "achievement": {
+        "different": 28,
+        "same": 32
+      },
+      "scholar": {
+        "same": 25,
+        "different": 35
+      }
+    }
+  },
+  "resolved": 66,
+  "review_count": 800,
+  "agreement_before_resolution": 334,
+  "review_source_groups": {
+    "A/B": 76,
+    "original/independent": 324
+  },
+  "review_note": "324 对首轮表号缺失，保留原表及独立补标表来源。组织者确认两轮判断由不同人员独立完成。",
+  "resolution_note": "以第三轮复议表为准，另有两条同结论的早期复议依据保留在 prior 中。",
+  "coverage": {
+    "cross_source_same": 100,
+    "same_title_different": 38,
+    "near_title": 134,
+    "namesakes": 100,
+    "changed_institution": 64
+  },
+  "input_sha256": {
+    "1.csv": "3021cf7b5b11da22960de1de6175f0c7354005acde02b37c1a0739d6346c6cd6",
+    "2.csv": "efd5c88a67fb4da6390e47e95dbf288cf7325bf0a567d2c325319bf6f3004730",
+    "follow-up/for-A.csv": "17f934b88f819a8c5e7b257a24ed968666e836d27a74819f3079a914fb43a423",
+    "follow-up/for-B.csv": "8604eac91d8a816bf722c46e6947dba5bf22c38448ea2cf6921c315fab8efc56",
+    "follow-up/for-independent-review.csv": "756750ae4e9d114171cc76e1ffc3fbe47f1cc7b9239af3b836ce7452eb4c0520",
+    "round-3/reviews.jsonl": "4a2ba58549e84c9261782b3a81338242ac6546782b122153bc0e946ec843b5f8",
+    "round-3/joint-review.csv": "af29bc6821df659edab3e4c434dff76ad00a9f6c3733d0f306faece45edb4d37",
+    "follow-up/joint-review.csv": "4f1a8047f7fa9c91432527850e842f8a212d7a8dbe5c2813446b018ebc3060fd"
+  },
+  "pairs_sha256": "e4e326d33a780b10867221a384912d020790e4722a86b8160b93d45b989f022d",
+  "sha256": {
+    "tuning.jsonl": "88b100f6ee5f5e39873e1b44ca831da8dfe66beb299fc8063398b3c47a5298d6",
+    "holdout.jsonl": "ac1ce691edcf35a7399ab81ac463b394d79843df10f62147a95c505b50965daf"
+  }
+}

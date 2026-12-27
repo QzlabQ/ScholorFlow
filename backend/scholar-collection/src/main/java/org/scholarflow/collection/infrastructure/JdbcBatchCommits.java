@@ -176,6 +176,8 @@ public final class JdbcBatchCommits implements BatchCommits {
                 status = Status.DUPLICATE;
             } else {
                 recordId = insertOriginal(sourceId, row, digest);
+                // 读取器的编号可能跨版本复用，成果写入和修订记录都要引用本次入库的原件版本。
+                result = result.withOriginalId(recordId);
                 if (status == Status.ACCEPTED) {
                     // WorkWriter 登记正式变更，数据库按公开状态决定是否生成索引待办。
                     status =
@@ -231,16 +233,14 @@ public final class JdbcBatchCommits implements BatchCommits {
 
     private UUID insertOriginal(UUID sourceId, Row row, String digest) {
         var source = row.source();
-        var normalized = row.result().normalizedRecord();
-        UUID id = normalized == null ? UUID.randomUUID() : normalized.recordId();
-        jdbc.sql(
+        return jdbc.sql(
                         """
-                INSERT INTO source_record(id,source_id,source_record_id,source_url,collected_at,last_seen_at,
+                INSERT INTO source_record(source_id,source_record_id,source_url,collected_at,last_seen_at,
                                           license_note,raw_ref,digest)
-                VALUES (?,?,?,?,?::timestamptz,?::timestamptz,?,?,?)
+                VALUES (?,?,?,?::timestamptz,?::timestamptz,?,?,?)
+                RETURNING id
                 """)
                 .params(
-                        id,
                         sourceId,
                         source.sourceRecordId().orElse(null),
                         source.sourceUrl().toString(),
@@ -249,7 +249,7 @@ public final class JdbcBatchCommits implements BatchCommits {
                         source.licenseNote(),
                         row.result().rawRecordRef().key(),
                         digest)
-                .update();
-        return id;
+                .query(UUID.class)
+                .single();
     }
 }

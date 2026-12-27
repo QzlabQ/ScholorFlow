@@ -105,6 +105,13 @@ class BatchCommitsIT {
                 Optional.ofNullable(identifier));
     }
 
+    // 模拟读取器按来源编号生成稳定的 recordId，修订稿与初稿得到相同的值。
+    private static UUID readerId(String identifier) {
+        return identifier == null
+                ? UUID.randomUUID()
+                : UUID.nameUUIDFromBytes(identifier.getBytes(UTF_8));
+    }
+
     private Row paper(
             UUID batch,
             int no,
@@ -114,7 +121,7 @@ class BatchCommitsIT {
             Instant time) {
         var record =
                 new NormalizedRecord(
-                        UUID.randomUUID(),
+                        readerId(identifier),
                         AchievementType.PAPER,
                         title,
                         title.toLowerCase(java.util.Locale.ROOT),
@@ -163,7 +170,7 @@ class BatchCommitsIT {
     }
 
     @Test
-    void t01ReusesSortedPayloadAndHoldsRevisionUntilReviewed() throws Exception {
+    void t01StableReaderIdReusesIdenticalPayloadButKeepsDistinctRevisions() throws Exception {
         UUID a = UUID.randomUUID(), b = UUID.randomUUID();
         var original = save(ORIGINAL);
         var first = new Batch(lease, a, 1, null, "page-2", List.of(paper(a, 1, original)));
@@ -188,6 +195,35 @@ class BatchCommitsIT {
                                 paper(b, 2, changed, "001", "Revised", NOW))));
         assertThat(outcomes()).containsExactly("accepted", "duplicate", "held");
         assertThat(count("source_record")).isEqualTo(2);
+        UUID firstId =
+                db.sql("SELECT id FROM source_record WHERE raw_ref=?")
+                        .param(original.key())
+                        .query(UUID.class)
+                        .single();
+        UUID revisionId =
+                db.sql("SELECT id FROM source_record WHERE raw_ref=?")
+                        .param(changed.key())
+                        .query(UUID.class)
+                        .single();
+        assertThat(revisionId).isNotEqualTo(firstId);
+        assertThat(
+                        db.sql(
+                                        """
+                SELECT e.record_id FROM processing_entry e JOIN processing_batch b ON b.id=e.batch_id
+                ORDER BY b.batch_no,e.row_no
+                """)
+                                .query(UUID.class)
+                                .list())
+                .containsExactly(firstId, firstId, revisionId);
+        assertThat(db.sql("SELECT primary_source_id FROM achievement").query(UUID.class).single())
+                .isEqualTo(firstId);
+        assertThat(db.sql("SELECT record_id FROM update_source").query(UUID.class).single())
+                .isEqualTo(firstId);
+        assertThat(
+                        db.sql("SELECT reason FROM audit_log WHERE action='revision_pending'")
+                                .query(String.class)
+                                .single())
+                .isEqualTo("collection:" + revisionId);
         assertThat(
                         db.sql(
                                         "SELECT last_seen_at>collected_at FROM source_record WHERE raw_ref=?")
@@ -195,12 +231,6 @@ class BatchCommitsIT {
                                 .query(Boolean.class)
                                 .single())
                 .isTrue();
-        assertThat(
-                        db.sql(
-                                        "SELECT count(DISTINCT record_id) FROM processing_entry WHERE result<>'held'")
-                                .query(Integer.class)
-                                .single())
-                .isOne();
         assertThat(
                         db.sql("SELECT raw_ref FROM processing_entry WHERE result='duplicate'")
                                 .query(String.class)
@@ -214,7 +244,6 @@ class BatchCommitsIT {
                 .isEqualTo("Test");
         assertThat(count("contribution")).isOne();
         assertThat(count("update_record")).isOne();
-        assertThat(count("update_source")).isOne();
         assertThat(count("index_task")).isZero();
         assertThat(
                         db.sql("SELECT batch_id FROM audit_log WHERE action='revision_pending'")
@@ -270,7 +299,7 @@ class BatchCommitsIT {
         var source = new RawRecord.Source("fixture", url, NOW, "sample", identifier);
         var raw =
                 new RawRecord(
-                        UUID.randomUUID(),
+                        readerId(identifier),
                         source,
                         "paper",
                         title,

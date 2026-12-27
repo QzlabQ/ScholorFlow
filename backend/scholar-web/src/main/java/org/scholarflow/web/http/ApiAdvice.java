@@ -8,6 +8,7 @@ import org.scholarflow.auth.api.LoginNameTakenException;
 import org.scholarflow.auth.api.UnauthenticatedException;
 import org.scholarflow.common.api.AuditWriteException;
 import org.scholarflow.common.api.RequestContext;
+import org.scholarflow.portal.api.Claims;
 import org.scholarflow.web.infrastructure.AuditFailures;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -89,6 +90,7 @@ final class ApiAdvice implements ResponseBodyAdvice<Object> {
         var failure =
                 switch (error) {
                     case ApiFailure expected -> expected;
+                    case Claims.Failure claim -> new ApiFailure(claim.code(), claim.getMessage());
                     case LoginNameTakenException ignored -> new ApiFailure(CONFLICT, "登录名已被使用");
                     case UnauthenticatedException ignored ->
                             new ApiFailure(UNAUTHENTICATED, "需要登录或登录信息无效");
@@ -113,6 +115,8 @@ final class ApiAdvice implements ResponseBodyAdvice<Object> {
                     case org.scholarflow.web.application.ReviewDecisions.EvidenceUnavailable
                                     ignored ->
                             new ApiFailure(SERVICE_UNAVAILABLE, "无法保存审核依据，请稍后重试");
+                    case org.scholarflow.web.application.ClaimWrites.ProofUnavailable ignored ->
+                            new ApiFailure(SERVICE_UNAVAILABLE, "无法保存或读取认领证明，请稍后重试");
                     case RestClientException ignored ->
                             new ApiFailure(
                                     SERVICE_UNAVAILABLE,

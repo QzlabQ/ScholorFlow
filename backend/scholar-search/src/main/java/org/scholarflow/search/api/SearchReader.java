@@ -6,5 +6,8 @@ import tools.jackson.databind.JsonNode;
 public interface SearchReader {
     boolean available();
 
+    /** 首次查询时读取全部候选。继续翻页须复用原快照。 */
+    SearchCandidates candidates(SearchRequest request);
+
     JsonNode search(IndexKind kind, JsonNode query);
 }

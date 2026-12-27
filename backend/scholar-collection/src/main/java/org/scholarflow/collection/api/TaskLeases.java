@@ -5,7 +5,12 @@ import java.util.UUID;
 
 /** 采集执行权。每次重新领取都会分配新的执行编号。 */
 public interface TaskLeases {
-    record Lease(UUID taskId, UUID sourceId, UUID leaseId, String checkpoint) {}
+    record Lease(UUID taskId, UUID sourceId, UUID leaseId, String checkpoint) {
+        @Override
+        public String toString() {
+            return "Lease[taskId=" + taskId + ", sourceId=" + sourceId + "]";
+        }
+    }
 
     enum FailureKind {
         NETWORK,
@@ -36,6 +41,7 @@ public interface TaskLeases {
     /** 在批次事务开始时锁定任务及来源，核对本批起点。提交前仍须调用 confirm_batch。 */
     boolean lockForBatch(Lease lease, String startPosition);
 
+    /** 没有待同步事项时才结束任务。执行权失效、任务停止或同步尚未完成时返回 false。 */
     boolean complete(Lease lease);
 
     boolean fail(Lease lease);

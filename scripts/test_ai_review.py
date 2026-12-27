@@ -24,6 +24,8 @@ class AiReviewTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/ai-review.yml").read_text(encoding="utf-8")
         self.assertIn("pull_request:", workflow)
         self.assertNotIn("pull_request_target:", workflow)
+        self.assertIn("runs-on: [self-hosted, deepseek]", workflow)
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", workflow)
         self.assertIn("DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}", workflow)
         self.assertRegex(workflow, r"actions/checkout@[0-9a-f]{40}")
         self.assertRegex(workflow, r"actions/setup-python@[0-9a-f]{40}")

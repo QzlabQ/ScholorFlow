@@ -176,8 +176,11 @@ def main() -> int:
     parser.add_argument("--repo", default="QzlabQ/ScholorFlow", help="GitHub 仓库（owner/repo）")
     parser.add_argument("--workers", type=int, default=4, help="并发线程数")
     parser.add_argument("--limit", type=int, default=50, help="最多拉取的 open PR 数")
-    parser.add_argument("--model", default=os.environ.get("DEEPSEEK_MODEL", "deepseek-chat"))
-    parser.add_argument("--base-url", default=os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com"))
+    parser.add_argument("--model", default=load_env_local_value("DEEPSEEK_MODEL") or "deepseek-chat")
+    parser.add_argument(
+        "--base-url",
+        default=load_env_local_value("DEEPSEEK_BASE_URL") or "https://api.deepseek.com",
+    )
     parser.add_argument("--dry-run", action="store_true", help="仅按 GitHub 状态分类，不调用 DeepSeek API")
     parser.add_argument("--output", help="可选：将 Markdown 报告写入指定文件")
     args = parser.parse_args()

@@ -15,7 +15,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 MARKER = "<!-- deepseek-ai-review -->"
-MAX_DIFF_CHARS = 45000
+MAX_DIFF_CHARS = 30000
 MAX_FILE_LIST = 80
 EXCLUDED_PREFIXES = (
     "阶段成果/",
@@ -73,18 +73,21 @@ def deepseek_chat(
     api_key: str,
     base_url: str = "https://api.deepseek.com",
     model: str = "deepseek-chat",
-    timeout: int = 180,
+    timeout: int = 120,
 ) -> dict[str, Any]:
     url = base_url.rstrip("/") + "/chat/completions"
     payload: dict[str, Any] = {
         "model": model,
         "temperature": 0.1,
+        "max_tokens": 1200,
         "stream": False,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": prompt},
         ],
     }
+    if os.environ.get("DEEPSEEK_THINKING", "disabled").strip().lower() == "disabled":
+        payload["thinking"] = {"type": "disabled"}
     if os.environ.get("DEEPSEEK_JSON_MODE", "1").strip() != "0":
         payload["response_format"] = {"type": "json_object"}
     req = urllib.request.Request(
@@ -331,7 +334,7 @@ def main() -> int:
             f"改动文件:\n{file_summary}\n\n"
             f"Diff:\n<<<DIFF\n{filtered}\nDIFF>>>"
         )
-        timeout_s = int(os.environ.get("DEEPSEEK_TIMEOUT", "180").strip() or "180")
+        timeout_s = int(os.environ.get("DEEPSEEK_TIMEOUT", "120").strip() or "120")
         review = deepseek_chat(
             prompt,
             api_key=api_key,

@@ -99,6 +99,10 @@ class AiReviewTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {}, clear=True):
                 self.assertEqual(pr_triage.load_env_local_value("DEEPSEEK_API_KEY", env_file), "demo-local-only")
 
+    def test_extract_json_object_strips_fences(self):
+        parsed = ai_review.extract_json_object('```json\n{"verdict":"pass","summary":"ok"}\n```')
+        self.assertEqual(parsed["verdict"], "pass")
+
     def test_triage_classify_buckets(self):
         self.assertEqual(
             pr_triage.classify_bucket(

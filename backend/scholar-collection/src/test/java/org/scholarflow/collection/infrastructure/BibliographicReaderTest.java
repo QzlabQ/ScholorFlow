@@ -146,6 +146,17 @@ class BibliographicReaderTest {
                                         null,
                                         null,
                                         List.of(),
+                                        Instant.parse("2024-01-01T00:00:00.001Z"),
+                                        Instant.parse("2024-02-01T00:00:00Z"),
+                                        null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(
+                        () ->
+                                new BibliographicQuery(
+                                        URI.create("https://api.openalex.org/works"),
+                                        null,
+                                        null,
+                                        List.of(),
                                         Instant.parse("2024-01-01T00:00:00Z"),
                                         Instant.parse("2024-02-01T00:00:00.001Z"),
                                         null))

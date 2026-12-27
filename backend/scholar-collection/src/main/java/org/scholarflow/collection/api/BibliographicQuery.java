@@ -27,12 +27,15 @@ public record BibliographicQuery(
         if ((updatedSince == null) != (updatedBefore == null))
             throw new IllegalArgumentException("incremental ranges require both bounds");
         if (updatedSince != null) {
+            var start = updatedSince.atOffset(java.time.ZoneOffset.UTC);
             var cutoff = updatedBefore.atOffset(java.time.ZoneOffset.UTC);
             if (!updatedSince.isBefore(updatedBefore)
+                    || start.toLocalTime().toSecondOfDay() != 0
+                    || start.getNano() != 0
                     || cutoff.toLocalTime().toSecondOfDay() != 0
                     || cutoff.getNano() != 0)
                 throw new IllegalArgumentException(
-                        "updatedBefore must be a later UTC date boundary");
+                        "incremental bounds must be UTC date boundaries with updatedBefore later than updatedSince");
         }
         if (cursor != null && cursor.isBlank()) throw new IllegalArgumentException("blank cursor");
     }

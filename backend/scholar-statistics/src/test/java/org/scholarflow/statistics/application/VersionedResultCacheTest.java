@@ -95,6 +95,76 @@ class VersionedResultCacheTest {
         }
     }
 
+    @Test
+    void rechecksCacheWhenAnotherCalculationFinishesBetweenMissAndFlightRegistration()
+            throws Exception {
+        AtomicInteger calculations = new AtomicInteger();
+        AtomicInteger misses = new AtomicInteger();
+        CountDownLatch firstMiss = new CountDownLatch(1);
+        CountDownLatch releaseFirstMiss = new CountDownLatch(1);
+        VersionedResultCache<String, String> cache =
+                new VersionedResultCache<>(
+                        Duration.ofMinutes(1),
+                        4,
+                        () -> {
+                            if (misses.getAndIncrement() == 0) {
+                                firstMiss.countDown();
+                                await(releaseFirstMiss);
+                            }
+                            return 0L;
+                        });
+
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            Future<String> delayed =
+                    executor.submit(
+                            () ->
+                                    cache.get(
+                                            1,
+                                            "query",
+                                            () -> "duplicate-" + calculations.incrementAndGet()));
+            assertThat(firstMiss.await(1, TimeUnit.SECONDS)).isTrue();
+            assertThat(cache.get(1, "query", () -> "first-" + calculations.incrementAndGet()))
+                    .isEqualTo("first-1");
+
+            releaseFirstMiss.countDown();
+            assertThat(delayed.get(1, TimeUnit.SECONDS)).isEqualTo("first-1");
+            assertThat(calculations).hasValue(1);
+        }
+    }
+
+    @Test
+    void concurrentDistinctWritesNeverLeaveTheCacheOverItsEntryLimit() throws Exception {
+        int writers = 12;
+        int maximumEntries = 2;
+        VersionedResultCache<Integer, Integer> cache =
+                new VersionedResultCache<>(Duration.ofMinutes(1), maximumEntries);
+        CountDownLatch calculationsReady = new CountDownLatch(writers);
+        CountDownLatch releaseCalculations = new CountDownLatch(1);
+        try (ExecutorService executor = Executors.newFixedThreadPool(writers)) {
+            @SuppressWarnings("unchecked")
+            Future<Integer>[] results = new Future[writers];
+            for (int key = 0; key < writers; key++) {
+                int currentKey = key;
+                results[key] =
+                        executor.submit(
+                                () ->
+                                        cache.get(
+                                                1,
+                                                currentKey,
+                                                () -> {
+                                                    calculationsReady.countDown();
+                                                    await(releaseCalculations);
+                                                    return currentKey;
+                                                }));
+            }
+            assertThat(calculationsReady.await(1, TimeUnit.SECONDS)).isTrue();
+            releaseCalculations.countDown();
+            for (int key = 0; key < writers; key++)
+                assertThat(results[key].get(1, TimeUnit.SECONDS)).isEqualTo(key);
+            assertThat(cache.size()).isLessThanOrEqualTo(maximumEntries);
+        }
+    }
+
     private static void await(CountDownLatch latch) {
         try {
             if (!latch.await(1, TimeUnit.SECONDS)) throw new IllegalStateException("timed out");

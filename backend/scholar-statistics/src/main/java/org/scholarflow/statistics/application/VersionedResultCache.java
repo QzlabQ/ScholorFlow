@@ -48,11 +48,18 @@ final class VersionedResultCache<K, V> {
         CompletableFuture<V> active = computations.putIfAbsent(key, created);
         if (active != null) return await(active);
         try {
+            // A prior calculation may have completed after the first miss and just before this
+            // caller registered itself as the in-flight computation.
+            Entry<V> registeredAfterMiss = entries.get(key);
+            if (registeredAfterMiss != null) {
+                if (!registeredAfterMiss.expiredAt(ticker.getAsLong())) {
+                    created.complete(registeredAfterMiss.value());
+                    return registeredAfterMiss.value();
+                }
+                entries.remove(key, registeredAfterMiss);
+            }
             V value = Objects.requireNonNull(calculation.get(), "calculation returned null");
-            entries.put(
-                    key,
-                    new Entry<>(value, ticker.getAsLong() + ttlNanos, sequence.incrementAndGet()));
-            evictIfNeeded();
+            store(key, value);
             created.complete(value);
             return value;
         } catch (RuntimeException | Error error) {
@@ -63,11 +70,21 @@ final class VersionedResultCache<K, V> {
         }
     }
 
-    private void evictIfNeeded() {
-        if (entries.size() <= maximumEntries) return;
-        entries.entrySet().stream()
-                .min(Comparator.comparingLong(entry -> entry.getValue().sequence()))
-                .ifPresent(entry -> entries.remove(entry.getKey(), entry.getValue()));
+    private synchronized void store(CacheKey<K> key, V value) {
+        entries.put(
+                key, new Entry<>(value, ticker.getAsLong() + ttlNanos, sequence.incrementAndGet()));
+        while (entries.size() > maximumEntries) {
+            var oldest =
+                    entries.entrySet().stream()
+                            .min(Comparator.comparingLong(entry -> entry.getValue().sequence()))
+                            .orElse(null);
+            if (oldest == null) return;
+            entries.remove(oldest.getKey(), oldest.getValue());
+        }
+    }
+
+    int size() {
+        return entries.size();
     }
 
     private static <V> V await(CompletableFuture<V> active) {

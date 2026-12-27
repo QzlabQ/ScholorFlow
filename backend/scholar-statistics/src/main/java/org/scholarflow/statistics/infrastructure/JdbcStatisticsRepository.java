@@ -50,6 +50,13 @@ public final class JdbcStatisticsRepository implements StatisticsRepository {
         return read(Optional.of(query));
     }
 
+    @Override
+    public long currentPublicVersion() {
+        return jdbc.sql("SELECT version FROM cache_epoch WHERE namespace = 'public'")
+                .query(Long.class)
+                .single();
+    }
+
     public StatisticsSnapshot loadRelations() {
         return read(Optional.empty());
     }

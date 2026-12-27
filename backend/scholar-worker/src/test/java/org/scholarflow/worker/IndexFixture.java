@@ -37,12 +37,12 @@ abstract class IndexFixture {
                     .withExposedPorts(9200)
                     .waitingFor(Wait.forHttp("/_cluster/health?wait_for_status=yellow"));
     private final HttpClient http = HttpClient.newHttpClient();
-    private final ObjectMapper json = new ObjectMapper();
+    final ObjectMapper json = new ObjectMapper();
     private final AnnotationConfigApplicationContext clients =
             new AnnotationConfigApplicationContext();
     ConfigurableApplicationContext worker;
     private String url;
-    private SearchReader reader;
+    SearchReader reader;
     SearchWriter writer;
     IndexSync sync;
     JdbcClient jdbc;

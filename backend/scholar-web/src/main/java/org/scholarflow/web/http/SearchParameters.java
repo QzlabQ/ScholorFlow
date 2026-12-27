@@ -3,11 +3,57 @@ package org.scholarflow.web.http;
 import static org.scholarflow.common.api.ApplicationError.Code.INVALID_INPUT;
 
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import org.scholarflow.search.api.IndexKind;
+import org.scholarflow.search.api.SearchRequest;
 
 final class SearchParameters {
     private SearchParameters() {}
+
+    static SearchRequest parse(Map<String, String[]> params) {
+        validate(params, false);
+        try {
+            return new SearchRequest(
+                    IndexKind.valueOf(
+                            one(params, "entity_type", "achievement").toUpperCase(Locale.ROOT)),
+                    one(params, "q", ""),
+                    many(params, "type", SearchRequest.WorkType::valueOf),
+                    optional(params, "year_from", Integer::valueOf),
+                    optional(params, "year_to", Integer::valueOf),
+                    many(params, "domain_id", UUID::fromString),
+                    many(params, "institution_id", UUID::fromString),
+                    many(params, "author_id", UUID::fromString),
+                    SearchRequest.Sort.valueOf(one(params, "sort", "relevance")),
+                    Integer.parseInt(one(params, "page", "1")),
+                    Integer.parseInt(one(params, "page_size", "20")),
+                    optional(params, "snapshot_token", UUID::fromString));
+        } catch (IllegalArgumentException malformed) {
+            throw invalid();
+        }
+    }
+
+    private static String one(Map<String, String[]> params, String key, String fallback) {
+        return params.containsKey(key) ? params.get(key)[0] : fallback;
+    }
+
+    private static <T> T optional(
+            Map<String, String[]> params, String key, Function<String, T> parse) {
+        return params.containsKey(key) ? parse.apply(params.get(key)[0]) : null;
+    }
+
+    private static <T> Set<T> many(
+            Map<String, String[]> params, String key, Function<String, T> parse) {
+        var values = params.get(key);
+        if (values == null) return Set.of();
+        var result = Arrays.stream(values).map(parse).collect(Collectors.toUnmodifiableSet());
+        if (result.size() != values.length) throw invalid();
+        return result;
+    }
 
     static void validate(Map<String, String[]> params, boolean suggest) {
         Set<String> allowed =

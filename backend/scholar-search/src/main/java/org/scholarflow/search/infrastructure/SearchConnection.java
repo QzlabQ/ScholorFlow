@@ -61,12 +61,34 @@ final class SearchConnection {
         return new RestClientException("检索服务暂不可用");
     }
 
-    // CSS 错误正文可能包含查询词或索引内容，不随异常向上传递。
     static JsonNode send(RestClient.RequestHeadersSpec<?> request) {
         return send(request, false);
     }
 
     static JsonNode send(RestClient.RequestHeadersSpec<?> request, boolean deletion) {
+        var body = receive(request, deletion);
+        requireSuccessfulShards(body);
+        return body;
+    }
+
+    // 滚动查询需要先保存最新的滚动编号，再对本页调用 requireSuccessfulShards。
+    static JsonNode readScrollPage(RestClient.RequestHeadersSpec<?> request) {
+        return receive(request, false);
+    }
+
+    static void requireSuccessfulShards(JsonNode body) {
+        var failed = body.at("/_shards/failed");
+        var successful = body.at("/_shards/successful");
+        if (!failed.isIntegralNumber()
+                || !failed.canConvertToInt()
+                || failed.asInt() != 0
+                || !successful.isIntegralNumber()
+                || !successful.canConvertToInt()
+                || successful.asInt() <= 0) throw unavailable();
+    }
+
+    // CSS 错误正文可能包含查询词或索引内容，不随异常向上传递。
+    private static JsonNode receive(RestClient.RequestHeadersSpec<?> request, boolean deletion) {
         try {
             var response = request.retrieve();
             if (deletion) response.onStatus(status -> status.value() == 404, (req, res) -> {});
@@ -77,9 +99,8 @@ final class SearchConnection {
                     && (result.getStatusCode().is2xxSuccessful()
                             || (deletion
                                     && result.getStatusCode().value() == 404
-                                    && "not_found".equals(body.path("result").asString(""))))
-                    && body.at("/_shards/failed").asInt(-1) == 0
-                    && body.at("/_shards/successful").asInt(0) > 0) return body;
+                                    && "not_found".equals(body.path("result").asString("")))))
+                return body;
         } catch (RestClientException failed) {
             throw unavailable();
         }

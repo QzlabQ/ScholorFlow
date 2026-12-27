@@ -12,6 +12,8 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import org.scholarflow.common.testing.RoleDatabase;
 import org.scholarflow.search.api.*;
+import org.scholarflow.search.api.SearchRequest.Sort;
+import org.scholarflow.search.api.SearchRequest.WorkType;
 import org.scholarflow.search.infrastructure.IndexConfiguration;
 import org.scholarflow.search.infrastructure.QueryConfiguration;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -119,6 +121,229 @@ class PublicIndexIT {
         var query = json.createObjectNode();
         query.putObject("query").putObject("ids").putArray("values").add(id.toString());
         return reader.search(kind, query).at("/hits/hits");
+    }
+
+    private SearchRequest query(IndexKind kind, String q, Sort sort) {
+        return new SearchRequest(
+                kind, q, Set.of(), null, null, Set.of(), Set.of(), Set.of(), sort, 1, 20, null);
+    }
+
+    @Test
+    void punctuationAndSingleChineseCharactersKeepTheirMeaning() throws Exception {
+        UUID cpp = paper(2023, "https://example.invalid/item?id=6", "Modern C++");
+        UUID c = paper(2023, "https://example.invalid/item?id=7", "Modern C");
+        UUID person = scholar(null);
+        indexed(ACHIEVEMENT, cpp);
+        indexed(ACHIEVEMENT, c);
+        indexed(SCHOLAR, person);
+        assertThat(reader.candidates(query(ACHIEVEMENT, "C++", Sort.relevance)).hits())
+                .extracting(SearchCandidates.Hit::id)
+                .contains(cpp)
+                .doesNotContain(c);
+        assertThat(reader.candidates(query(SCHOLAR, "宁", Sort.relevance)).hits())
+                .extracting(SearchCandidates.Hit::id)
+                .contains(person);
+    }
+
+    @Test
+    void t08ExactIdentifierAlwaysPrecedesTextEvenWhenThePaperIsOlder() throws Exception {
+        UUID old = paper(2015);
+        String doi = "10.1234/quantum-example";
+        jdbc.sql("UPDATE paper SET doi=? WHERE achievement_id=?").params(doi, old).update();
+        UUID recent = paper(2025, "https://example.invalid/item?id=8", "Survey " + doi);
+        indexed(ACHIEVEMENT, old);
+        assertThat(indexed(ACHIEVEMENT, recent).path("title").asString())
+                .isEqualTo("Survey " + doi);
+        for (Sort sort : Sort.values()) {
+            var hits =
+                    reader.candidates(query(ACHIEVEMENT, doi.toUpperCase(Locale.ROOT), sort))
+                            .hits();
+            assertThat(hits).extracting(SearchCandidates.Hit::id).containsSubsequence(old, recent);
+            assertThat(hits.getFirst().id()).isEqualTo(old);
+            assertThat(hits.getFirst().exact()).isTrue();
+            assertThat(hits.getFirst().bm25()).isZero();
+            assertThat(hits)
+                    .anyMatch(row -> row.id().equals(recent) && !row.exact() && row.bm25() > 0);
+        }
+        var prefixed =
+                reader.candidates(query(ACHIEVEMENT, "https://doi.org/" + doi, Sort.year_desc));
+        assertThat(prefixed.hits().getFirst().id()).isEqualTo(old);
+    }
+
+    @Test
+    void t07AllConditionsMustHoldForOneWorkEvenForProfiles() throws Exception {
+        UUID person = scholar("0000-0001-5109-3700"), namesake = scholar(null);
+        UUID school =
+                insert(
+                        "INSERT INTO institution(name,is_public,authority_key) VALUES ('组合大学',true,'TEST-SCHOOL-07') RETURNING id");
+        jdbc.sql(
+                        "INSERT INTO profile_source(institution_id,record_id,display_allowed) VALUES (?,?,true)")
+                .params(school, source())
+                .update();
+        UUID domain = insert("INSERT INTO domain(code,name) VALUES ('test07','超导研究') RETURNING id");
+        UUID older = paper(2021), newer = project("PROC-2025-SEARCH"), unknown = paper(null);
+        for (UUID id : List.of(older, newer, unknown)) {
+            jdbc.sql(
+                            "INSERT INTO contribution(achievement_id,raw_name,scholar_id,confirmed) VALUES (?,'王宁',?,true)")
+                    .params(id, person)
+                    .update();
+            jdbc.sql("INSERT INTO achievement_institution VALUES (?,?)")
+                    .params(id, school)
+                    .update();
+            jdbc.sql(
+                            "INSERT INTO domain_assignment(achievement_id,domain_id,is_primary,reviewer_id,evidence) VALUES (?,?,true,?,'private')")
+                    .params(id, domain, reviewer)
+                    .update();
+            indexed(ACHIEVEMENT, id);
+        }
+        indexed(SCHOLAR, person);
+        indexed(SCHOLAR, namesake);
+        indexed(INSTITUTION, school);
+        var combined =
+                new SearchRequest(
+                        ACHIEVEMENT,
+                        "  王宁  ",
+                        Set.of(WorkType.paper, WorkType.project),
+                        2021,
+                        2025,
+                        Set.of(domain),
+                        Set.of(school, UUID.randomUUID()),
+                        Set.of(person),
+                        Sort.year_desc,
+                        1,
+                        1,
+                        null);
+        assertThat(reader.candidates(combined).hits())
+                .extracting(SearchCandidates.Hit::id)
+                .containsExactly(newer, older);
+        // 去掉关键词、只提供一端年份，也要按当前作者筛选并排除年份未知的论文。
+        var after =
+                new SearchRequest(
+                        ACHIEVEMENT,
+                        "",
+                        Set.of(),
+                        2025,
+                        null,
+                        Set.of(),
+                        Set.of(),
+                        Set.of(person),
+                        Sort.relevance,
+                        1,
+                        20,
+                        null);
+        var byYear = reader.candidates(after).hits();
+        assertThat(byYear).extracting(SearchCandidates.Hit::id).containsExactly(newer);
+        assertThat(byYear.getFirst().bm25()).isZero();
+        var before =
+                new SearchRequest(
+                        ACHIEVEMENT,
+                        "",
+                        Set.of(),
+                        null,
+                        2021,
+                        Set.of(),
+                        Set.of(school),
+                        Set.of(),
+                        Sort.relevance,
+                        1,
+                        20,
+                        null);
+        assertThat(reader.candidates(before).hits())
+                .extracting(SearchCandidates.Hit::id)
+                .containsExactly(older);
+        var otherAuthor =
+                new SearchRequest(
+                        ACHIEVEMENT,
+                        "王宁",
+                        Set.of(),
+                        null,
+                        null,
+                        Set.of(domain),
+                        Set.of(school),
+                        Set.of(namesake),
+                        Sort.relevance,
+                        1,
+                        20,
+                        null);
+        assertThat(reader.candidates(otherAuthor).hits()).isEmpty();
+        for (var kind : List.of(SCHOLAR, INSTITUTION)) {
+            UUID expected = kind == SCHOLAR ? person : school;
+            var match =
+                    new SearchRequest(
+                            kind,
+                            "超导",
+                            Set.of(WorkType.paper),
+                            2021,
+                            2021,
+                            Set.of(domain),
+                            Set.of(school),
+                            Set.of(person),
+                            Sort.relevance,
+                            1,
+                            20,
+                            null);
+            var hits = reader.candidates(match).hits();
+            assertThat(hits).extracting(SearchCandidates.Hit::id).containsExactly(expected);
+            assertThat(hits.getFirst().year()).isEqualTo(2025);
+            var split =
+                    new SearchRequest(
+                            kind,
+                            "",
+                            Set.of(WorkType.project),
+                            2021,
+                            2021,
+                            Set.of(domain),
+                            Set.of(school),
+                            Set.of(person),
+                            Sort.relevance,
+                            1,
+                            20,
+                            null);
+            assertThat(reader.candidates(split).hits()).isEmpty();
+        }
+        var byAuthor = reader.candidates(query(SCHOLAR, "0000-0001-5109-3700", Sort.relevance));
+        assertThat(byAuthor.hits().getFirst().id()).isEqualTo(person);
+        assertThat(byAuthor.hits().getFirst().exact()).isTrue();
+        var bySchool = reader.candidates(query(INSTITUTION, "test-school-07", Sort.relevance));
+        assertThat(bySchool.hits().getFirst().id()).isEqualTo(school);
+        assertThat(bySchool.hits().getFirst().exact()).isTrue();
+    }
+
+    @Test
+    void t07ReadsTheEntireSnapshotAndBreaksTiesByCanonicalId() throws Exception {
+        var bulk = new StringBuilder();
+        var ids = new TreeSet<String>();
+        for (int n = 0; n < 205; n++) {
+            String id = UUID.randomUUID().toString();
+            ids.add(id);
+            bulk.append(json.writeValueAsString(Map.of("index", Map.of("_id", id)))).append('\n');
+            bulk.append(
+                            json.writeValueAsString(
+                                    Map.of(
+                                            "achievement_id",
+                                            id,
+                                            "title",
+                                            "SnapshotFixture",
+                                            "title_normalized",
+                                            "snapshotfixture",
+                                            "record_version",
+                                            1,
+                                            "visibility",
+                                            "public",
+                                            "review_status",
+                                            "reviewed",
+                                            "quality_flags",
+                                            List.of(),
+                                            "type",
+                                            "paper")))
+                    .append('\n');
+        }
+        request("POST", "/sf-achievement/_bulk?refresh=true", bulk.toString());
+        var result = reader.candidates(query(ACHIEVEMENT, "snapshotfixture", Sort.relevance));
+        assertThat(result.indices()).containsExactly("sf-achievement-v1");
+        assertThat(result.hits())
+                .extracting(hit -> hit.id().toString())
+                .containsExactlyElementsOf(ids);
     }
 
     private JsonNode indexed(IndexKind kind, UUID id) throws Exception {

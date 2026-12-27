@@ -6,6 +6,7 @@ import { Button, Input } from '@/components/ui'
 type Credentials = components['schemas']['Credentials']
 type AuthFormProps = {
   mode: 'login' | 'register'
+  switching?: boolean
   onSubmit: (credentials: Credentials) => Promise<void>
 }
 
@@ -90,7 +91,7 @@ export function AuthForm(props: AuthFormProps) {
   return <CredentialsForm key={props.mode} {...props} />
 }
 
-function CredentialsForm({ mode, onSubmit }: AuthFormProps) {
+function CredentialsForm({ mode, switching, onSubmit }: AuthFormProps) {
   const register = mode === 'register'
   const hintId = useId()
   const formRef = useRef<HTMLFormElement>(null)
@@ -105,7 +106,7 @@ function CredentialsForm({ mode, onSubmit }: AuthFormProps) {
 
   async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (busy) return
+    if (busy || switching) return
     const fields = new FormData(event.currentTarget)
     const credentials: Credentials = {
       login_name: String(fields.get('login_name')).trim(),
@@ -134,10 +135,16 @@ function CredentialsForm({ mode, onSubmit }: AuthFormProps) {
   }
 
   return (
-    <form method="post" noValidate onSubmit={submit} ref={formRef}>
+    <form
+      aria-label={register ? '注册' : '登录'}
+      method="post"
+      noValidate
+      onSubmit={submit}
+      ref={formRef}
+    >
       <fieldset
         className="grid min-w-0 gap-4 [--ink:#111] [--line:#d4d4d8] [--radius-sm:6px]"
-        disabled={busy}
+        disabled={busy || switching}
         onChange={() => setIssue(undefined)}
       >
         <Input

@@ -1,4 +1,5 @@
-import { Link, Navigate, useLocation } from 'react-router'
+import { useTransition } from 'react'
+import { Navigate, useHref, useLinkClickHandler, useLocation } from 'react-router'
 import { ErrorState, LoadingState } from '@/components/ui'
 import { AuthForm } from '../components/AuthForm'
 import type { Mode } from '../session'
@@ -29,6 +30,11 @@ export function AuthPage({ mode }: { mode: Mode }) {
   const location = useLocation()
   const from = destination(location.state)
   const login = mode === 'login'
+  const other = login ? '/register' : '/login'
+  const href = useHref(other)
+  const switchMode = useLinkClickHandler(other, { replace: true, state: { from } })
+  // 地址变化后旧表单可能仍在屏幕上。切换期间停用同名字段，避免输入落在即将卸载的表单上。
+  const [switching, startTransition] = useTransition()
   if (account) return <Navigate to={from} replace />
 
   return (
@@ -45,14 +51,13 @@ export function AuthPage({ mode }: { mode: Mode }) {
         </h1>
         <p className="mt-2 mb-6 text-center text-muted">
           {login ? '还没有账号？' : '已有账号？'}
-          <Link
+          <a
             className="ml-1 font-semibold text-primary hover:underline"
-            to={login ? '/register' : '/login'}
-            state={{ from }}
-            replace
+            href={href}
+            onClick={(event) => startTransition(() => switchMode(event))}
           >
             {login ? '注册' : '登录'}
-          </Link>
+          </a>
         </p>
         {loading ? (
           <LoadingState label="正在确认登录状态" />
@@ -65,7 +70,11 @@ export function AuthPage({ mode }: { mode: Mode }) {
                 登录已过期，请重新登录。
               </p>
             )}
-            <AuthForm mode={mode} onSubmit={(credentials) => authenticate(mode, credentials)} />
+            <AuthForm
+              mode={mode}
+              switching={switching}
+              onSubmit={(credentials) => authenticate(mode, credentials)}
+            />
           </>
         )}
       </section>

@@ -90,6 +90,24 @@ it('密码按 Unicode 字符计算长度，确认不一致时停在本页，重�
   expect(screen.getByLabelText<HTMLInputElement>('确认密码').value).toBe('')
 })
 
+it('切换期间禁止向旧表单提交，同一模式恢复时保留输入，进入注册后隔离两份表单', () => {
+  const send = vi.fn()
+  const { rerender } = render(<AuthForm mode="login" onSubmit={send} />)
+  fill('登录名', 'reader77')
+  fill('密码', crypto.randomUUID())
+  rerender(<AuthForm mode="login" switching onSubmit={send} />)
+  expect(screen.getByLabelText('登录名').matches(':disabled')).toBe(true)
+  expect(screen.getByLabelText('密码').matches(':disabled')).toBe(true)
+  fireEvent.submit(screen.getByRole('form', { name: '登录' }))
+  expect(send).not.toHaveBeenCalled()
+  rerender(<AuthForm mode="login" onSubmit={send} />)
+  expect(screen.getByDisplayValue('reader77')).toBeTruthy()
+  rerender(<AuthForm mode="register" onSubmit={send} />)
+  expect(screen.getByRole('form', { name: '注册' })).toBeTruthy()
+  expect(screen.getByLabelText<HTMLInputElement>('登录名').value).toBe('')
+  expect(screen.getByLabelText<HTMLInputElement>('密码').value).toBe('')
+})
+
 it('注册回执冲突显示核实提示和请求编号，不将登录名标为错误', async () => {
   const id = crypto.randomUUID()
   const message = '请先检查当前会话。若已注册，请用原账号登录，避免重复提交。'

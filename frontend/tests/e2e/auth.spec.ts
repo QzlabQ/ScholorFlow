@@ -77,13 +77,22 @@ for (const register of [true, false]) {
     await page.goto(target)
     if (register) {
       await page.getByRole('link', { name: '登录', exact: true }).click()
+      await expect(page.getByRole('form', { name: '登录' })).toBeVisible()
       await page.getByRole('link', { name: '注册', exact: true }).click()
     }
-    await page.getByLabel('登录名', { exact: true }).fill(account.login_name)
-    await page.getByLabel('密码', { exact: true }).fill(password)
-    if (register) await page.getByLabel('确认密码', { exact: true }).fill(password)
-    await page.getByRole('checkbox', { name: '保持登录 30 天' }).check()
-    await page.getByRole('button', { name: action, exact: true }).click()
+    // 两页都有登录名和密码。只填写当前操作对应的表单。
+    const form = page.getByRole('form', { name: action, exact: true })
+    const login = form.getByLabel('登录名', { exact: true })
+    const secret = form.getByLabel('密码', { exact: true })
+    await login.fill(account.login_name)
+    await secret.fill(password)
+    if (register) await form.getByLabel('确认密码', { exact: true }).fill(password)
+    await form.getByRole('checkbox', { name: '保持登录 30 天' }).check()
+    await expect(login).toHaveValue(account.login_name)
+    expect((await secret.inputValue()) === password).toBe(true)
+    await form.getByRole('button', { name: action, exact: true }).click()
+    const submission = register ? 'POST /api/v1/registrations' : 'POST /api/v1/sessions'
+    await expect.poll(() => writes).toEqual([submission])
     await expect(page).toHaveURL(target)
     const menu = page.getByRole('button', { name: account.login_name })
     await expect(menu).toBeVisible()
@@ -99,6 +108,7 @@ for (const register of [true, false]) {
     await page.reload()
     await restored
     await expect(page).toHaveURL(target)
+    await expect(menu).toBeVisible()
     await menu.click()
     await page.getByRole('button', { name: logout }).click()
     await expect(menu).toHaveCount(0)
@@ -111,7 +121,7 @@ for (const register of [true, false]) {
     await expect
       .poll(() => writes)
       .toEqual([
-        register ? 'POST /api/v1/registrations' : 'POST /api/v1/sessions',
+        submission,
         register ? 'DELETE /api/v1/sessions/current' : 'DELETE /api/v1/sessions',
       ])
   })

@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import sys
 import tarfile
 import tempfile
 from types import SimpleNamespace
@@ -84,6 +85,139 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(result.stdout, "网站已恢复\n")
         self.assertEqual(run.call_args.kwargs["encoding"], "utf-8")
         self.assertTrue(run.call_args.kwargs["text"])
+
+    def test_run_utf8_decodes_chinese_bytes_without_locale_failure(self):
+        result = release.run_utf8(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.stdout.buffer.write('修复中文提交解码\\n'.encode('utf-8'))",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        self.assertEqual(result.stdout, "修复中文提交解码\n")
+
+    def test_pack_decodes_chinese_gh_api_output_and_all_text_subprocesses_use_utf8(self):
+        commit = "b" * 40
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / "repo"
+            artifact_dir = root / "artifact"
+            bundle = root / "out" / "release.tar.gz"
+            (repo / ".git").mkdir(parents=True)
+            put(repo / "deploy/web/compose.yaml", b"web compose")
+            put(repo / "deploy/worker/compose.yaml", b"worker compose")
+            put(repo / "backend/db/permissions.sql", b"select 1;")
+            put(repo / "backend/db/migration/V001__initial_schema.sql", b"-- m1")
+            put(repo / "scripts/release.py", b"release tool")
+            artifact_dir.mkdir(parents=True)
+            put(artifact_dir / "images.tar", b"image archive")
+            images = {
+                name: {
+                    "reference": f"scholarflow/{name}:{commit}",
+                    "image_id": "sha256:" + f"{index:064x}",
+                }
+                for index, name in enumerate(sorted(release.IMAGE_KEYS), 1)
+            }
+            report = {
+                "head_sha": commit,
+                "run_id": 12345,
+                "rollback_compatible": True,
+                "checks": [{"name": "isolated-deploy", "conclusion": "success"}],
+                "images": images,
+            }
+            put(artifact_dir / "report.json", json.dumps(report).encode("utf-8"))
+
+            gh_payload = json.dumps(
+                {
+                    "path": ".github/workflows/build.yml",
+                    "head_branch": "main",
+                    "conclusion": "success",
+                    "head_sha": commit,
+                    "display_title": "feat: 支持中文发布日志",
+                    "html_url": "https://github.com/QzlabQ/ScholorFlow/actions/runs/12345",
+                },
+                ensure_ascii=False,
+            )
+
+            recorded_calls = []
+
+            def fake_run(command, **kwargs):
+                recorded_calls.append((command, kwargs))
+                if command[:2] == ["gh", "api"]:
+                    return SimpleNamespace(returncode=0, stdout=gh_payload, stderr="")
+                if command[:3] == ["git", "rev-parse", "HEAD"]:
+                    return SimpleNamespace(returncode=0, stdout=commit + "\n", stderr="")
+                if command[:3] == ["git", "status", "--porcelain"]:
+                    return SimpleNamespace(returncode=0, stdout="", stderr="")
+                if command[:2] == ["git", "cat-file"]:
+                    return SimpleNamespace(returncode=0, stdout="", stderr="")
+                if command[:3] == ["git", "ls-tree", "--name-only"]:
+                    return SimpleNamespace(
+                        returncode=0,
+                        stdout="backend/db/migration/V001__initial_schema.sql\n",
+                        stderr="",
+                    )
+                raise AssertionError(f"unexpected command: {command}")
+
+            args = SimpleNamespace(run_id="12345", artifact_dir=artifact_dir, output=bundle)
+            with patch.object(release, "ROOT", repo), \
+                 patch.object(release.subprocess, "run", side_effect=fake_run):
+                release.pack(args)
+
+            self.assertTrue(bundle.is_file())
+            text_calls = [(cmd, kw) for cmd, kw in recorded_calls if kw.get("text")]
+            self.assertTrue(any(cmd[:2] == ["gh", "api"] for cmd, _ in text_calls))
+            for cmd, kw in text_calls:
+                self.assertEqual(kw.get("encoding"), "utf-8", msg=f"missing utf-8 for {cmd}")
+
+    def test_stage_and_docker_commands_force_utf8_encoding(self):
+        commit = "b" * 40
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            releases = root / "releases"
+            bundle = root / "release.tar.gz"
+            source = root / "source"
+            manifest = make_release(source, commit=commit)
+            helper_bytes = Path(release.__file__).read_bytes()
+            put(source / "scripts/release.py", helper_bytes)
+            manifest["files"]["scripts/release.py"] = release.digest(source / "scripts/release.py")
+            put(source / "release.json", (json.dumps(manifest) + "\n").encode("utf-8"))
+            with tarfile.open(bundle, "w:gz") as archive:
+                for path in sorted(source.rglob("*")):
+                    archive.add(path, arcname=path.relative_to(source).as_posix(), recursive=False)
+
+            put(root / "etc/web.env", f"SF_IMAGE_TAG={commit}\n".encode("utf-8"))
+            put(releases / commit / "deploy/web/compose.yaml", b"web compose")
+
+            recorded_calls = []
+
+            def fake_run(command, **kwargs):
+                recorded_calls.append((command, kwargs))
+                if command[0] in ("scp", "ssh"):
+                    return SimpleNamespace(returncode=0, stdout="", stderr="")
+                if command[:2] == ["docker", "compose"]:
+                    return SimpleNamespace(returncode=0, stdout="ok\n", stderr="")
+                if command[:3] == ["docker", "image", "inspect"]:
+                    ref = command[3]
+                    name = ref.removeprefix("scholarflow/").removesuffix(f":{commit}")
+                    return SimpleNamespace(returncode=0, stdout=manifest["images"][name]["image_id"] + "\n", stderr="")
+                if command[:2] == ["git", "cat-file"]:
+                    return SimpleNamespace(returncode=1, stdout="", stderr="")
+                raise AssertionError(f"unexpected command: {command}")
+
+            with patch.object(release, "STATE_ROOT", root / "etc"), \
+                 patch.object(release, "RELEASE_ROOT", releases), \
+                 patch.object(release.subprocess, "run", side_effect=fake_run):
+                release.stage("web.example", bundle, commit)
+                release.docker_compose("web", commit, ["config", "--quiet"])
+                release.verify_host_images(manifest)
+
+            text_calls = [(cmd, kw) for cmd, kw in recorded_calls if kw.get("text")]
+            self.assertEqual(len(text_calls), 9)  # 2 scp + 1 ssh + 1 docker compose + 5 docker image inspect
+            for cmd, kw in text_calls:
+                self.assertEqual(kw.get("encoding"), "utf-8", msg=f"missing utf-8 for {cmd}")
 
     def test_manifest_accepts_complete_successful_release(self):
         with tempfile.TemporaryDirectory() as temp:

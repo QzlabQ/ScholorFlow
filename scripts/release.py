@@ -39,6 +39,11 @@ class ReleaseError(Exception):
     """面向操作者的脱敏失败原因。"""
 
 
+def run_utf8(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    """统一以 UTF-8 解码子进程文本输出，避免受系统默认代码页影响。"""
+    return subprocess.run(command, text=True, encoding="utf-8", **kwargs)
+
+
 def digest(path: Path) -> str:
     sha = hashlib.sha256()
     with path.open("rb") as stream:
@@ -66,9 +71,9 @@ def list_repo_migrations(commit: str | None = None, *, require_repo_default: boo
                 cwd=ROOT, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
             if exists.returncode == 0:
-                listed = subprocess.run(
+                listed = run_utf8(
                     ["git", "ls-tree", "--name-only", commit, "backend/db/migration/"],
-                    cwd=ROOT, check=True, text=True, capture_output=True,
+                    cwd=ROOT, check=True, capture_output=True,
                 )
                 migrations = {
                     line.strip() for line in listed.stdout.splitlines()
@@ -76,7 +81,7 @@ def list_repo_migrations(commit: str | None = None, *, require_repo_default: boo
                 }
                 if migrations:
                     return migrations
-        except (OSError, subprocess.CalledProcessError):
+        except (OSError, UnicodeError, subprocess.CalledProcessError):
             pass
     if not require_repo_default:
         return None
@@ -224,12 +229,12 @@ def safe_extract(archive: Path, target: Path) -> None:
 
 def pack(args: argparse.Namespace) -> None:
     try:
-        run = subprocess.run(
+        run = run_utf8(
             ["gh", "api", f"repos/{REPO}/actions/runs/{args.run_id}"],
-            check=True, text=True, capture_output=True,
+            check=True, capture_output=True,
         )
         metadata = json.loads(run.stdout)
-    except (OSError, subprocess.CalledProcessError, json.JSONDecodeError) as error:
+    except (OSError, UnicodeError, subprocess.CalledProcessError, json.JSONDecodeError) as error:
         raise ReleaseError("无法从 GitHub 核验构建运行") from error
     if metadata.get("path") != ".github/workflows/build.yml" or metadata.get("head_branch") != "main" or metadata.get("conclusion") != "success":
         raise ReleaseError("指定运行不是 main 上成功完成的 build.yml")
@@ -237,9 +242,9 @@ def pack(args: argparse.Namespace) -> None:
     if not HEX_40.fullmatch(commit):
         raise ReleaseError("GitHub 构建提交 SHA 无效")
     try:
-        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, text=True, capture_output=True).stdout.strip()
-        dirty = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, check=True, text=True, capture_output=True).stdout
-    except (OSError, subprocess.CalledProcessError) as error:
+        head = run_utf8(["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True).stdout.strip()
+        dirty = run_utf8(["git", "status", "--porcelain"], cwd=ROOT, check=True, capture_output=True).stdout
+    except (OSError, UnicodeError, subprocess.CalledProcessError) as error:
         raise ReleaseError("无法核验当前源码") from error
     if head != commit or dirty:
         raise ReleaseError("工作区必须干净，且检出 GitHub 构建对应的提交")
@@ -309,11 +314,11 @@ def ssh(host: str, command: str, *, capture: bool = False) -> subprocess.Complet
     if not HOST.fullmatch(host):
         raise ReleaseError("SSH 主机格式无效")
     try:
-        return subprocess.run(
+        return run_utf8(
             ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", host, command],
-            check=True, text=True, encoding="utf-8", capture_output=capture,
+            check=True, capture_output=capture,
         )
-    except (OSError, subprocess.CalledProcessError) as error:
+    except (OSError, UnicodeError, subprocess.CalledProcessError) as error:
         raise ReleaseError(f"SSH 操作失败：{host}") from error
 
 
@@ -324,15 +329,15 @@ def stage(host: str, archive: Path, commit: str) -> str:
     if digest(helper) != manifest["files"].get("scripts/release.py"):
         raise ReleaseError("部署脚本与发布包版本不一致")
     try:
-        subprocess.run(
+        run_utf8(
             ["scp", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", str(archive), f"{host}:{path}"],
-            check=True, text=True, capture_output=True,
+            check=True, capture_output=True,
         )
-        subprocess.run(
+        run_utf8(
             ["scp", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", str(helper), f"{host}:/tmp/scholarflow-release.py"],
-            check=True, text=True, capture_output=True,
+            check=True, capture_output=True,
         )
-    except (OSError, subprocess.CalledProcessError) as error:
+    except (OSError, UnicodeError, subprocess.CalledProcessError) as error:
         raise ReleaseError(f"无法传送发布包到 {host}") from error
     release_dir = f"{RELEASE_ROOT.as_posix()}/{commit}"
     command = (
@@ -551,21 +556,21 @@ def docker_compose(role: str, tag: str, action: list[str]) -> subprocess.Complet
     environment = dict(os.environ, SF_IMAGE_TAG=tag)
     command = ["docker", "compose", "--env-file", str(env_file), "-f", str(folder / compose), *action]
     try:
-        return subprocess.run(command, cwd=folder, env=environment, text=True, capture_output=True, check=True)
-    except (OSError, subprocess.CalledProcessError) as error:
+        return run_utf8(command, cwd=folder, env=environment, capture_output=True, check=True)
+    except (OSError, UnicodeError, subprocess.CalledProcessError) as error:
         raise ReleaseError(f"{role} Compose 操作失败") from error
 
 
 def verify_host_images(manifest: dict[str, Any]) -> None:
     try:
         for image in manifest["images"].values():
-            inspect = subprocess.run(
+            inspect = run_utf8(
                 ["docker", "image", "inspect", image["reference"], "--format", "{{.Id}}"],
-                check=True, text=True, capture_output=True,
+                check=True, capture_output=True,
             )
             if inspect.stdout.strip() != image["image_id"]:
                 raise ReleaseError("主机上的镜像摘要与发布清单不符")
-    except (OSError, subprocess.CalledProcessError) as error:
+    except (OSError, UnicodeError, subprocess.CalledProcessError) as error:
         raise ReleaseError("主机无法核对发布镜像") from error
 
 

@@ -48,7 +48,6 @@ public final class OpenAlexReader implements BibliographicReader {
         var records = new ArrayList<RawRecord>();
         for (var item : results) {
             String id = ReaderSupport.text(item, "id");
-            if (id.isBlank()) continue;
             var authors = new ArrayList<Author>();
             var institutions = new ArrayList<Institution>();
             for (var authorship : item.path("authorships")) {
@@ -69,7 +68,7 @@ public final class OpenAlexReader implements BibliographicReader {
                 authors.add(new Author(name, ReaderSupport.text(author, "orcid"), names));
             }
             var identifiers = new ArrayList<RawRecord.Identifier>();
-            identifiers.add(ReaderSupport.sourceIdentifier(id));
+            if (!id.isBlank()) identifiers.add(ReaderSupport.sourceIdentifier(id));
             String doi = ReaderSupport.text(item, "doi");
             if (!doi.isBlank())
                 NormalizationBridge.doi(doi)
@@ -88,14 +87,25 @@ public final class OpenAlexReader implements BibliographicReader {
                                             : null));
             }
             String title = ReaderSupport.text(item, "title");
+            String year = ReaderSupport.year(item, "publication_year");
+            if (id.isBlank()
+                    && title.isBlank()
+                    && doi.isBlank()
+                    && year.isBlank()
+                    && authors.isEmpty()) continue;
+            String recordKey = id.isBlank() ? item.toString() : id;
             records.add(
                     new RawRecord(
-                            ReaderSupport.id(SOURCE, id),
+                            ReaderSupport.id(SOURCE, recordKey),
                             new RawRecord.Source(
-                                    SOURCE, requestUri.toString(), collectedAt, LICENSE, id),
+                                    SOURCE,
+                                    requestUri.toString(),
+                                    collectedAt,
+                                    LICENSE,
+                                    id.isBlank() ? null : id),
                             "paper",
                             title,
-                            ReaderSupport.year(item, "publication_year"),
+                            year,
                             identifiers,
                             authors,
                             institutions,

@@ -90,6 +90,39 @@ class BibliographicReaderTest {
     }
 
     @Test
+    void openAlexKeepsBibliographicRowsWithoutIdsWithDistinctIdentityAndCursor() {
+        var reader = new OpenAlexReader();
+        var page =
+                reader.parse(
+                        json.readTree(
+                                """
+            {"meta":{"next_cursor":"next"},"results":[
+              {"title":"Paper A","doi":"10.1234/abc","publication_year":2023},
+              {"id":"W2","title":"Paper B"},
+              {"title":"Paper C","doi":"10.5678/def","publication_year":2024},
+              {}
+            ]} """),
+                        URI.create("https://api.openalex.org/works?cursor=*"),
+                        COLLECTED);
+
+        assertThat(page.records()).hasSize(3);
+        assertThat(page.records())
+                .extracting(r -> r.title())
+                .containsExactly("Paper A", "Paper B", "Paper C");
+        assertThat(page.records().get(0).recordId()).isNotEqualTo(page.records().get(2).recordId());
+        assertThat(page.records().get(0).source().sourceRecordId()).isNull();
+        assertThat(page.records().get(2).source().sourceRecordId()).isNull();
+        assertThat(page.records().get(0).identifiers())
+                .extracting(i -> i.value())
+                .containsExactly("10.1234/abc");
+        assertThat(page.records().get(1).source().sourceRecordId()).isEqualTo("W2");
+        assertThat(page.records().get(1).identifiers())
+                .extracting(i -> i.value())
+                .containsExactly("W2");
+        assertThat(page.nextCursor()).contains("next");
+    }
+
+    @Test
     void crossrefBuildsEncodedDoiRequestAndKeepsAffiliationOrder() {
         var reader = new CrossrefReader();
         var query =

@@ -134,14 +134,25 @@ public class WriteReceipts {
             String principal, Request request, RequestFingerprint.Content content) {
         String digest = fingerprints.digest(request, content);
         if (!receipts.tryLock(businessKey(principal, request))) throw new Conflict("请求正在办理，请稍后查询");
-        var stored = receipts.find(principal, request);
-        if (stored.isPresent()) {
-            var entry = stored.get();
-            if (!entry.digest().equals(digest)) throw new Conflict("同一请求键对应的内容不一致");
-            return Optional.of(entry.result());
-        }
+        var stored = completed(principal, request, digest);
+        if (stored.isPresent()) return stored;
         receipts.begin(principal, request, digest);
         return Optional.empty();
+    }
+
+    /** 改密成功后原密码已失效。先查已提交的回执，未命中时仍由 execute 加锁复核。 */
+    Optional<Result> completed(Account actor, Request request, RequestFingerprint.Content content) {
+        return completed(
+                fingerprints.principal(actor), request, fingerprints.digest(request, content));
+    }
+
+    private Optional<Result> completed(String principal, Request request, String digest) {
+        return receipts.find(principal, request)
+                .map(
+                        entry -> {
+                            if (!entry.digest().equals(digest)) throw new Conflict("同一请求键对应的内容不一致");
+                            return entry.result();
+                        });
     }
 
     private static long readVersion(LongSupplier lockAndReadVersion) {

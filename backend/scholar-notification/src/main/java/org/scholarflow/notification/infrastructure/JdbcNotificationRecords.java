@@ -144,6 +144,45 @@ class JdbcNotificationRecords implements NotificationRecords {
     }
 
     @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Access lockForResend(UUID admin, UUID event) {
+        if (jdbc.sql(
+                        "SELECT id FROM user_account WHERE id=? AND enabled AND 'admin'=ANY(roles) FOR SHARE")
+                .param(admin)
+                .query(UUID.class)
+                .optional()
+                .isEmpty()) return Access.FORBIDDEN;
+        return jdbc.sql("SELECT id FROM notification_event WHERE id=? FOR UPDATE")
+                        .param(event)
+                        .query(UUID.class)
+                        .optional()
+                        .isPresent()
+                ? Access.GRANTED
+                : Access.MISSING;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean enqueueResend(
+            UUID admin, UUID event, String channel, int expected, String reason) {
+        // 等待事件锁后再读最新一次投递，不能沿用等待前看到的失败记录。
+        if (expected < 4 || expected >= Short.MAX_VALUE || code(channel) == null) return false;
+        return jdbc.sql(
+                                """
+                INSERT INTO delivery_attempt(event_id,channel,attempt_no,state,requested_by,resend_reason)
+                SELECT event_id,channel,attempt_no+1,'pending',?,?
+                FROM (
+                    SELECT event_id,channel,attempt_no,state FROM delivery_attempt
+                    WHERE event_id=? AND channel=? ORDER BY attempt_no DESC LIMIT 1
+                ) latest
+                WHERE attempt_no=? AND state='failed'
+                """)
+                        .params(admin, reason, event, channel, expected)
+                        .update()
+                == 1;
+    }
+
+    @Override
     public Optional<Page<Attempt>> deliveries(UUID event, Pagination page) {
         if (!jdbc.sql("SELECT EXISTS(SELECT FROM notification_event WHERE id=?)")
                 .param(event)

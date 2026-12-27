@@ -108,7 +108,9 @@ class JdbcPublicSearch implements PublicSearch {
                                         profile("institution", id, row.getLong("version"), sources),
                                         id,
                                         display(row.getString("name"), "已隐藏"),
-                                        identifier(row.getString("authority_key")),
+                                        PublicDocuments.identifier(
+                                                "institution_authority_key",
+                                                row.getString("authority_key")),
                                         jdbc
                                                 .sql(
                                                         """

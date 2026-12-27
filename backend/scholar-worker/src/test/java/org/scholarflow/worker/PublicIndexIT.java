@@ -342,6 +342,10 @@ class PublicIndexIT {
         UUID project = project("project-owner@example.invalid");
         assertThat(indexed(ACHIEVEMENT, project).path("identifiers").toString())
                 .doesNotContain("project-owner@example.invalid");
+        assertThat(indexed(ACHIEVEMENT, project("13800138000")).path("identifiers").size())
+                .isZero();
+        assertThat(indexed(ACHIEVEMENT, project("Grant-2025")).at("/identifiers/0").asString())
+                .isEqualTo("Grant-2025");
 
         UUID institution =
                 insert(

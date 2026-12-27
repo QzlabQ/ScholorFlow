@@ -1,6 +1,5 @@
 package org.scholarflow.search.infrastructure;
 
-import java.text.Normalizer;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -27,13 +26,6 @@ final class PublicFields {
         if (value == null || value.isBlank()) return null;
         String text = PublicDocuments.display(value, null);
         return text != null && text.codePointCount(0, text.length()) <= limit ? text : null;
-    }
-
-    // 编号可能是长数字，不按电话号码过滤，也不截断或改写原值。
-    static String identifier(String value) {
-        if (value == null || value.isBlank() || value.codePointCount(0, value.length()) > 200)
-            return null;
-        return Normalizer.normalize(value, Normalizer.Form.NFKC).contains("@") ? null : value;
     }
 
     static Integer year(Integer value) {

@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -312,15 +313,16 @@ class PublicSearchIT {
         UUID scholar =
                 insert("INSERT INTO scholar(name,is_public) VALUES ('李青',true) RETURNING id");
         jdbc.sql(
-                        "INSERT INTO profile_source(scholar_id,record_id,display_allowed) VALUES (?,?,true)")
+                        "INSERT INTO profile_source(scholar_id,record_id,display_allowed) VALUES"
+                                + " (?,?,true)")
                 .params(scholar, source())
                 .update();
         UUID contribution =
                 insert(
                         """
-                INSERT INTO contribution(achievement_id,raw_name,position_no,scholar_id,confirmed)
-                VALUES (?,'李青',1,?,true) RETURNING id
-                """,
+                        INSERT INTO contribution(achievement_id,raw_name,position_no,scholar_id,confirmed)
+                        VALUES (?,'李青',1,?,true) RETURNING id
+                        """,
                         paper,
                         scholar);
         String school = "INSERT INTO institution(name,is_public) VALUES (?,true) RETURNING id";
@@ -328,14 +330,16 @@ class PublicSearchIT {
         UUID owner = insert(school, "归属单位");
         UUID employer = insert(school, "现任单位");
         jdbc.sql(
-                        "INSERT INTO contribution_institution(contribution_id,institution_id) VALUES (?,?)")
+                        "INSERT INTO contribution_institution(contribution_id,institution_id)"
+                                + " VALUES (?,?)")
                 .params(contribution, byline)
                 .update();
         jdbc.sql("INSERT INTO achievement_institution(achievement_id,institution_id) VALUES (?,?)")
                 .params(paper, owner)
                 .update();
         jdbc.sql(
-                        "INSERT INTO affiliation(scholar_id,institution_id,evidence_ref) VALUES (?,?,'private-evidence')")
+                        "INSERT INTO affiliation(scholar_id,institution_id,evidence_ref) VALUES"
+                                + " (?,?,'private-evidence')")
                 .params(scholar, employer)
                 .update();
 
@@ -354,6 +358,78 @@ class PublicSearchIT {
     }
 
     @Test
+    void multidimensionalRolesAndKeywordsKeepTheirOrderAndApplyTheSamePrivacyChecks()
+            throws Exception {
+        UUID id = work("paper", "合著论文", "INSERT INTO paper(achievement_id) VALUES (?)");
+        write(
+                () ->
+                        jdbc.sql(
+                                        """
+                                        UPDATE achievement SET keywords=ARRAY[['模型',NULL],['检索','private-contact@example.invalid']],
+                                            record_version=record_version+1 WHERE id=?
+                                        """)
+                                .param(id)
+                                .update());
+        jdbc.sql(
+                        """
+                        INSERT INTO contribution(achievement_id,raw_name,position_no,roles)
+                        VALUES (?,'作者',1,ARRAY[['author'],['editor']]),(?,'合作者',2,ARRAY['校对'])
+                        """)
+                .params(id, id)
+                .update();
+
+        var result = read("/achievements/" + id, 200).path("work");
+        assertThat(result.path("keywords")).isEqualTo(mapper.readTree("[\"模型\",\"检索\"]"));
+        assertThat(result.at("/authors/0/roles"))
+                .isEqualTo(mapper.readTree("[\"author\",\"editor\"]"));
+        assertThat(result.at("/authors/1/roles")).isEqualTo(mapper.readTree("[\"校对\"]"));
+    }
+
+    @Test
+    void contactNumbersNeverReachDetailsIdentifiersOrCitation() throws Exception {
+        UUID award =
+                work(
+                        "award",
+                        "科技奖",
+                        """
+                        INSERT INTO award(achievement_id,issuer,award_no) VALUES (?,'学会','13800138000')
+                        """);
+        UUID project =
+                work(
+                        "project",
+                        "研究项目",
+                        """
+                        INSERT INTO research_project(achievement_id,funder,approval_no)
+                        VALUES (?,'基金','+86 138-0013-8000')
+                        """);
+        UUID patent =
+                work(
+                        "patent",
+                        "公开专利",
+                        """
+                        INSERT INTO patent(achievement_id,country_code,application_no)
+                        VALUES (?,'CN','１３８００１３８０００')
+                        """);
+        jdbc.sql(
+                        """
+                        INSERT INTO patent_document(patent_id,kind_code,publication_no,record_id)
+                        SELECT id,'A','010-12345678',primary_source_id FROM achievement WHERE id=?
+                        """)
+                .param(patent)
+                .update();
+        for (var id : List.of(award, project, patent)) {
+            var result = read("/achievements/" + id, 200);
+            assertThat(result.at("/work/identifiers").isEmpty()).isTrue();
+            assertThat(result.toString())
+                    .doesNotContain("13800138000", "138-0013-8000", "１３８００１３８０００", "010-12345678");
+            assertThat(result.path("detail").has("award_no")).isFalse();
+            assertThat(result.path("detail").has("approval_no")).isFalse();
+            assertThat(result.path("detail").has("application_no")).isFalse();
+            if (id.equals(patent)) assertThat(result.at("/detail/documents").size()).isZero();
+        }
+    }
+
+    @Test
     void workDetailMatchesTheDeclaredSubtype() throws Exception {
         UUID patent =
                 work(
@@ -364,7 +440,7 @@ class PublicSearchIT {
         jdbc.sql(
                         """
                         INSERT INTO patent_document(patent_id,kind_code,publication_no,record_id)
-                        SELECT id,'A','CN123',primary_source_id FROM achievement WHERE id=?
+                        SELECT id,'A','CN123456789A',primary_source_id FROM achievement WHERE id=?
                         """)
                 .param(patent)
                 .update();
@@ -379,7 +455,8 @@ class PublicSearchIT {
         assertThat(result.at("/detail/application_no").asString()).isEqualTo("123456789012");
         assertThat(result.at("/work/identifiers/0").asString()).isEqualTo("123456789012");
         var document = result.at("/detail/documents/0");
-        assertThat(document.path("publication_no").asString()).isEqualTo("CN123");
+        assertThat(document.path("publication_no").asString()).isEqualTo("CN123456789A");
+        assertThat(result.path("citation").asString()).contains("123456789012");
         assertThat(document.path("published_on").isNull()).isTrue();
         assertThat(read("/achievements/" + project, 200).at("/detail/funder").asString())
                 .isEqualTo("基金");

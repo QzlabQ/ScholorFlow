@@ -63,8 +63,42 @@ final class PublicDocuments {
         return cleaned.isEmpty() || containsContact(cleaned) ? fallback : cleaned;
     }
 
+    // 索引和详情共用同一规则。联系方式按规范化文本识别，允许展示的编号保留原值。
+    private static final Pattern APPLICATION =
+            Pattern.compile("(?i)(?:CN|ZL)?[0-9]{12}(?:[.][0-9X])?");
+    private static final Pattern PUBLICATION =
+            Pattern.compile("(?i)(?:CN)?[0-9]{9}(?:[A-Z][0-9]?)?");
+
+    static String identifier(String kind, String value) {
+        if (value == null || value.isBlank() || value.codePointCount(0, value.length()) > 200)
+            return null;
+        String normalized = Normalizer.normalize(value, Normalizer.Form.NFKC);
+        if (normalized.contains("@")) return null;
+        // DOI 和 ORCID 的格式已由数据库约束。自由填写的编号不能仅凭位数当作专利号。
+        boolean allowed =
+                switch (kind) {
+                    case "doi", "scholar_orcid" -> true;
+                    case "patent_application" ->
+                            APPLICATION.matcher(normalized).matches()
+                                    || !containsContact(normalized);
+                    case "patent_publication" ->
+                            PUBLICATION.matcher(normalized).matches()
+                                    || !containsContact(normalized);
+                    case "project_approval", "award", "institution_authority_key" ->
+                            !containsContact(normalized);
+                    default -> false;
+                };
+        return allowed ? value : null;
+    }
+
     private static String publicText(String raw) {
         ObjectNode doc = (ObjectNode) JSON.readTree(raw);
+        var codes = doc.path("identifiers");
+        var identifiers = doc.putArray("identifiers");
+        for (var entry : codes) {
+            String code = identifier(entry.path("kind").asString(), entry.path("code").asString());
+            if (code != null) identifiers.add(code);
+        }
         for (String key : List.of("name", "source_name", "title", "title_normalized")) {
             if (doc.has(key)) doc.put(key, display(doc.path(key).asString(), "已隐藏"));
         }
@@ -147,16 +181,8 @@ final class PublicDocuments {
                 'visibility','public','review_status','reviewed',
                 'source_name',d.source_name,'source_url',r.source_url,'collected_at',r.collected_at,
                 'quality_flags',ARRAY(SELECT flag FROM unnest(a.quality_flags) flag WHERE flag ~ '^[A-Z][A-Z0-9_]{0,63}$'),
-                'identifiers',ARRAY(SELECT code FROM codes
-                    WHERE btrim(code)<>'' AND CASE identifier_type
-                        WHEN 'doi' THEN code ~ '^10[.][0-9]{4,9}/[^[:space:]]+$'
-                            AND code !~* '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}'
-                        WHEN 'patent_application' THEN code !~* '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}'
-                        WHEN 'patent_publication' THEN code !~* '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}'
-                        WHEN 'project_approval' THEN code !~* '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}'
-                        WHEN 'award' THEN code !~* '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}'
-                        ELSE false
-                    END ORDER BY code),
+                'identifiers',ARRAY(SELECT jsonb_build_object('kind',identifier_type,'code',code)
+                    FROM codes WHERE code IS NOT NULL ORDER BY code),
                 'authors',ARRAY(SELECT raw_name FROM authors ORDER BY position_no NULLS LAST,id),
                 'author_ids',ARRAY(SELECT DISTINCT scholar_id FROM authors WHERE scholar_id IS NOT NULL ORDER BY scholar_id),
                 'institution_ids',ARRAY(SELECT i.id FROM orgs o JOIN institution i ON i.id=o.institution_id
@@ -217,12 +243,8 @@ final class PublicDocuments {
                 'source_name',d.source_name,'source_url',r.source_url,'collected_at',r.collected_at,
                 'updated_at',coalesce((SELECT max(u.changed_at) FROM update_record u
                     WHERE u.entity_type=:entity AND u.entity_id=p.id AND u.to_version=p.version),r.collected_at),
-                'identifiers',ARRAY(SELECT p.identifier WHERE btrim(p.identifier)<>'' AND CASE p.identifier_type
-                    WHEN 'scholar_orcid' THEN true
-                    WHEN 'institution_authority_key' THEN
-                        p.identifier !~* '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}'
-                    ELSE false
-                END),
+                'identifiers',ARRAY(SELECT jsonb_build_object('kind',p.identifier_type,'code',p.identifier)
+                    WHERE p.identifier IS NOT NULL),
                 'quality_flags','[]'::jsonb,
                 'year',(SELECT max(year) FROM works),
                 'achievement_ids',ARRAY(SELECT id FROM works ORDER BY id),

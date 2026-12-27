@@ -1,5 +1,6 @@
 package org.scholarflow.search.infrastructure;
 
+import static org.scholarflow.search.infrastructure.PublicDocuments.identifier;
 import static org.scholarflow.search.infrastructure.PublicFields.*;
 
 import java.sql.ResultSet;
@@ -32,7 +33,8 @@ final class WorkDetails {
         if (sources.isEmpty()) return Optional.empty();
         return jdbc.sql(
                         """
-                        SELECT w.type,w.title,w.year,w.record_version,w.updated_at,a.abstract,a.keywords,
+                        SELECT w.type,w.title,w.year,w.record_version,w.updated_at,a.abstract,
+                            ARRAY(SELECT unnest(a.keywords)) AS keywords,
                             ARRAY(SELECT flag FROM unnest(a.quality_flags) flag
                                 WHERE flag ~ '^[A-Z][A-Z0-9_]{0,63}$') AS flags,
                             p.doi,p.venue,t.country_code,t.application_no,
@@ -112,7 +114,8 @@ final class WorkDetails {
                         });
         return jdbc.sql(
                         """
-                        SELECT c.id,c.raw_name,c.position_no,c.roles,s.id AS scholar_id,p.id AS portal_id
+                        SELECT c.id,c.raw_name,c.position_no,ARRAY(SELECT unnest(c.roles)) AS roles,
+                            s.id AS scholar_id,p.id AS portal_id
                         FROM contribution c
                         LEFT JOIN scholar s ON c.scholar_id=s.id AND c.confirmed AND s.is_public
                         LEFT JOIN scholar_portal p ON p.scholar_id=s.id
@@ -138,19 +141,19 @@ final class WorkDetails {
             case "paper" ->
                     new PaperInfo(
                             type,
-                            identifier(row.getString("doi")),
+                            identifier("doi", row.getString("doi")),
                             displayOptional(row.getString("venue")));
             case "patent" ->
                     new PatentInfo(
                             type,
                             display(row.getString("country_code"), "已隐藏"),
-                            identifier(row.getString("application_no")),
+                            identifier("patent_application", row.getString("application_no")),
                             documents(id));
             case "project" ->
                     new ProjectInfo(
                             type,
                             display(row.getString("funder"), "已隐藏"),
-                            identifier(row.getString("approval_no")),
+                            identifier("project_approval", row.getString("approval_no")),
                             row.getObject("start_on", LocalDate.class),
                             row.getObject("end_on", LocalDate.class),
                             year(row.getObject("start_year", Integer.class)),
@@ -160,7 +163,7 @@ final class WorkDetails {
                             type,
                             display(row.getString("issuer"), "已隐藏"),
                             year(row.getObject("award_year", Integer.class)),
-                            identifier(row.getString("award_no")),
+                            identifier("award", row.getString("award_no")),
                             displayOptional(row.getString("grade")));
             default -> throw new IllegalStateException("未知成果类型");
         };
@@ -177,7 +180,9 @@ final class WorkDetails {
                 .param("id", id)
                 .query(
                         (row, n) -> {
-                            String code = identifier(row.getString("publication_no"));
+                            String code =
+                                    identifier(
+                                            "patent_publication", row.getString("publication_no"));
                             if (code == null
                                     || !PublicDocuments.isPublicSource(row.getString("source_url")))
                                 return null;
@@ -193,7 +198,9 @@ final class WorkDetails {
     }
 
     private static List<String> strings(ResultSet row, String name) throws SQLException {
-        return Arrays.stream((String[]) row.getArray(name).getArray())
+        // PostgreSQL 的 text[] 可以有多维。上面的 unnest 按存储顺序展开后再逐项过滤。
+        if (!(row.getArray(name).getArray() instanceof String[] values)) return List.of();
+        return Arrays.stream(values)
                 .map(PublicFields::displayOptional)
                 .filter(Objects::nonNull)
                 .toList();

@@ -247,7 +247,7 @@ def github_request(
 def upsert_sticky_comment(repo: str, pr_number: str, token: str, body: str) -> None:
     existing = None
     page = 1
-    while True:
+    while page <= 20:
         comments_url = (
             f"https://api.github.com/repos/{repo}/issues/{pr_number}/comments"
             f"?per_page=100&page={page}"

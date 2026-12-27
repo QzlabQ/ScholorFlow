@@ -157,9 +157,9 @@ class AiReviewTests(unittest.TestCase):
 
         def fake_request(method, url, token, payload=None, accept="application/vnd.github+json"):
             calls.append((method, url))
-            if method == "GET" and "page=1" in url:
+            if method == "GET" and url.endswith("&page=1"):
                 return page1
-            if method == "GET" and "page=2" in url:
+            if method == "GET" and url.endswith("&page=2"):
                 return page2
             return None
 

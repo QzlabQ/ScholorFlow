@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -45,23 +46,29 @@ final class IndexRebuilder {
             written.put(kind, new HashMap<>());
         }
 
-        // 事务的开始顺序不等于提交顺序。公开版本变化时重读全部投影，包括关联资料和撤回。
-        boolean switched = false;
+        long version = populateUntilStable(old, targets, written);
+        switchAliases(old, targets);
+        // 切换请求在途时仍可能提交变更。追补有独立的核对轮次，不重复切换或退回旧索引。
+        try {
+            if (version != epoch()) populateUntilStable(targets, targets, written);
+        } catch (RuntimeException failed) {
+            throw new IllegalStateException("别名已切换，未能确认追补结果，请核对新索引和待办");
+        }
+    }
+
+    // 事务的开始顺序不等于提交顺序。公开版本变化时重读全部投影，包括关联资料和撤回。
+    private long populateUntilStable(
+            Map<IndexKind, String> active,
+            Map<IndexKind, String> targets,
+            Map<IndexKind, Map<String, JsonNode>> written) {
         for (int pass = 0; pass < 3; pass++) {
             long before = epoch();
             for (var kind : IndexKind.values()) {
-                populate(kind, targets.get(kind), written.get(kind));
+                written.put(kind, populate(kind, targets.get(kind), written.get(kind)));
             }
-            if (!(switched ? targets : old).equals(aliases()))
-                throw new IllegalStateException("重建期间别名已变更");
-            if (before != epoch()) continue;
-            if (switched) return;
-            switchAliases(old, targets);
-            switched = true;
-            // 切换请求在途时仍可能提交变更。只追补新增差异，不再次发起切换。
-            if (before == epoch()) return;
+            if (!active.equals(aliases())) throw new IllegalStateException("重建期间别名已变更");
+            if (before == epoch()) return before;
         }
-        if (switched) throw new IllegalStateException("别名已切换，公开资料仍在变化，请核对新索引");
         throw new IllegalStateException("公开资料持续变化，未切换索引");
     }
 
@@ -126,7 +133,8 @@ final class IndexRebuilder {
         return expected;
     }
 
-    private void populate(IndexKind kind, String name, Map<String, JsonNode> previous) {
+    private Map<String, JsonNode> populate(
+            IndexKind kind, String name, Map<String, JsonNode> previous) {
         var expected = current(kind);
         var batch = new ArrayList<String>(PAGE);
         for (var item : expected.entrySet()) {
@@ -145,10 +153,9 @@ final class IndexRebuilder {
             if (batch.size() == PAGE) flush(name, batch);
         }
         if (!batch.isEmpty()) flush(name, batch);
-        previous.clear();
-        previous.putAll(expected);
         SearchConnection.send(connection.client().post().uri("/{index}/_refresh", name));
         verify(kind, name, expected);
+        return expected;
     }
 
     private static String action(String op, String id, long version) {
@@ -182,7 +189,7 @@ final class IndexRebuilder {
 
     // 核对全部文档，避免总数相同但出现同名对象互换、旧版本或已撤回文档。
     private void verify(IndexKind kind, String name, Map<String, JsonNode> expected) {
-        int total = expected.size();
+        var remaining = new HashSet<>(expected.keySet());
         var query =
                 JSON.createObjectNode()
                         .put("size", PAGE)
@@ -204,24 +211,25 @@ final class IndexRebuilder {
             if (response.path("timed_out").asBoolean(true)
                     || response.path("terminated_early").asBoolean(false)
                     || !"eq".equals(response.at("/hits/total/relation").asString(""))
-                    || response.at("/hits/total/value").asInt(-1) != total
+                    || response.at("/hits/total/value").asInt(-1) != expected.size()
                     || !hits.isArray()
-                    || (hits.isEmpty() && !expected.isEmpty())) throw unavailable();
+                    || (hits.isEmpty() && !remaining.isEmpty())) throw unavailable();
             for (var hit : hits) {
-                var doc = expected.remove(hit.path("_id").asString(""));
-                if (doc == null
-                        || !doc.equals(hit.path("_source"))
+                String id = hit.path("_id").asString("");
+                if (!remaining.remove(id)) throw unavailable();
+                var doc = expected.get(id);
+                if (!doc.equals(hit.path("_source"))
                         || (!name.equals(kind.alias())
                                 && !name.equals(hit.path("_index").asString("")))
                         || doc.path("record_version").asLong() != hit.path("_version").asLong(-1))
                     throw unavailable();
             }
-            if (!expected.isEmpty()) {
+            if (!remaining.isEmpty()) {
                 var cursor = hits.path(hits.size() - 1).path("sort");
                 if (!cursor.isArray() || cursor.size() != 1) throw unavailable();
                 query.set("search_after", cursor);
             }
-        } while (!expected.isEmpty());
+        } while (!remaining.isEmpty());
     }
 
     private Map<IndexKind, String> aliases() {

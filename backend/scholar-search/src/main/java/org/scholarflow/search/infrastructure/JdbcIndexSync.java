@@ -107,10 +107,8 @@ final class JdbcIndexSync implements IndexSync {
         return result == Result.FAILED && attempts.get() >= 4 ? Result.PAUSED : result;
     }
 
-    private Result synchronize(JdbcClient jdbc, Task task) {
-        var kind = IndexKind.valueOf(task.type().toUpperCase(Locale.ROOT));
-        // 即使最新版已经删除了 CSS 文档，正式库里仍有该版本的同步依据。
-        if (jdbc.sql(
+    private boolean superseded(JdbcClient jdbc, Task task) {
+        return jdbc.sql(
                         """
                 SELECT EXISTS(SELECT FROM update_record u JOIN index_task t ON t.update_id=u.id
                 WHERE u.entity_type=:type AND u.entity_id=:id AND u.to_version>:version)
@@ -119,14 +117,19 @@ final class JdbcIndexSync implements IndexSync {
                 .param("id", task.id())
                 .param("version", task.version())
                 .query(Boolean.class)
-                .single()) return Result.OBSOLETE;
+                .single();
+    }
 
+    private Result synchronize(JdbcClient jdbc, Task task) {
+        var kind = IndexKind.valueOf(task.type().toUpperCase(Locale.ROOT));
+        // 即使最新版已经删除了 CSS 文档，正式库里仍有该版本的同步依据。
+        if (superseded(jdbc, task)) return Result.OBSOLETE;
         var documents = new PublicDocuments(jdbc);
         var data = documents.load(kind, task.id());
         var writer = new IndexConfiguration.Writer(connection, documents);
         if (data.isPresent()) {
             if (JSON.readTree(data.get()).path("record_version").asLong(-1) != task.version())
-                return Result.FAILED;
+                return versionMismatch(jdbc, task);
             writer.put(kind, task.id(), data.get(), task.version());
         } else {
             // 以当前公开资格为准。投影为空时仍须核对正式版本，不能按迟到的操作类型盲删。
@@ -137,10 +140,15 @@ final class JdbcIndexSync implements IndexSync {
                         case INSTITUTION -> "SELECT version FROM institution WHERE id=:id";
                     };
             if (jdbc.sql(sql).param("id", task.id()).query(Long.class).single() != task.version())
-                return Result.FAILED;
+                return versionMismatch(jdbc, task);
             writer.remove(kind, task.id(), task.version());
         }
         return Result.DONE;
+    }
+
+    // 读取投影期间可能刚好提交了新版。只有确认新待办已接手，旧项才能结束。
+    private Result versionMismatch(JdbcClient jdbc, Task task) {
+        return superseded(jdbc, task) ? Result.OBSOLETE : Result.FAILED;
     }
 
     private static final String CLAIM =

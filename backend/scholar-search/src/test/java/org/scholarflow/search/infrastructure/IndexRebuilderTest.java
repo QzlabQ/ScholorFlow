@@ -111,6 +111,42 @@ class IndexRebuilderTest {
     }
 
     @Test
+    void catchesWithdrawalEvenWhenOnlyTheLastCopyPassWasStable() {
+        when(jdbc.sql(EPOCH).query(Long.class).single()).thenReturn(1L, 2L, 3L, 4L, 5L, 5L, 6L);
+        when(jdbc.sql(IDS).query(UUID.class).list())
+                .thenReturn(List.of(ID), List.of(ID), List.of(ID), List.of());
+        new IndexRebuilder(connection, jdbc).rebuild();
+        assertThat(switches).hasSize(1);
+        assertThat(writes).hasSize(2);
+        assertThat(writes.getLast().at("/delete/_id").asString()).isEqualTo(ID.toString());
+        assertThat(stored).isNull();
+    }
+
+    @Test
+    void reportsTheActiveNewIndexWhenCatchUpCannotReadTheSource() {
+        when(jdbc.sql(EPOCH).query(Long.class).single()).thenReturn(1L, 1L, 2L);
+        when(jdbc.sql(IDS).query(UUID.class).list())
+                .thenReturn(List.of(ID))
+                .thenThrow(new IllegalStateException("private-document"));
+        assertThatThrownBy(() -> new IndexRebuilder(connection, jdbc).rebuild())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("别名已切换")
+                .hasMessageNotContaining("private-document");
+        assertThat(switches).hasSize(1);
+    }
+
+    @Test
+    void boundsCatchUpAndKeepsTheNewAliasesWhenChangesContinue() {
+        when(jdbc.sql(EPOCH).query(Long.class).single())
+                .thenReturn(1L, 1L, 2L, 2L, 3L, 3L, 4L, 4L, 5L);
+        assertThatThrownBy(() -> new IndexRebuilder(connection, jdbc).rebuild())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("别名已切换");
+        assertThat(switches).hasSize(1);
+        assertThat(writes).hasSize(1);
+    }
+
+    @Test
     void rejectsAnUnexpectedIdEvenWhenTheCountAndVersionMatch() {
         wrongId = true;
         assertThatThrownBy(() -> new IndexRebuilder(connection, jdbc).rebuild())

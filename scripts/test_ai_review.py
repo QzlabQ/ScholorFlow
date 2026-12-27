@@ -25,6 +25,7 @@ class AiReviewTests(unittest.TestCase):
         self.assertIn("pull_request:", workflow)
         self.assertNotIn("pull_request_target:", workflow)
         self.assertIn("runs-on: [self-hosted, deepseek]", workflow)
+        self.assertIn("ref: ${{ github.event.repository.default_branch }}", workflow)
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", workflow)
         self.assertIn("DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}", workflow)
         self.assertRegex(workflow, r"actions/checkout@[0-9a-f]{40}")
@@ -128,6 +129,43 @@ class AiReviewTests(unittest.TestCase):
             ),
             "other",
         )
+
+    def test_summarize_checks_handles_status_context_state(self):
+        self.assertEqual(
+            pr_triage.summarize_checks(
+                {"statusCheckRollup": [{"context": "ext/check", "state": "FAILURE"}]}
+            ),
+            ("failed", ["ext/check"]),
+        )
+        self.assertEqual(
+            pr_triage.summarize_checks(
+                {"statusCheckRollup": [{"context": "ext/check", "state": "PENDING"}]}
+            ),
+            ("pending", []),
+        )
+        self.assertEqual(
+            pr_triage.summarize_checks(
+                {"statusCheckRollup": [{"context": "ext/check", "state": "SUCCESS"}]}
+            ),
+            ("passed", []),
+        )
+
+    def test_upsert_sticky_comment_paginates(self):
+        page1 = [{"id": i, "body": "other"} for i in range(100)]
+        page2 = [{"id": 999, "body": ai_review.MARKER + "\nold"}]
+        calls = []
+
+        def fake_request(method, url, token, payload=None, accept="application/vnd.github+json"):
+            calls.append((method, url))
+            if method == "GET" and "page=1" in url:
+                return page1
+            if method == "GET" and "page=2" in url:
+                return page2
+            return None
+
+        with mock.patch.object(ai_review, "github_request", side_effect=fake_request):
+            ai_review.upsert_sticky_comment("QzlabQ/ScholorFlow", "210", "tok", "new")
+        self.assertTrue(any(m == "PATCH" and url.endswith("/999") for m, url in calls))
 
 
 if __name__ == "__main__":

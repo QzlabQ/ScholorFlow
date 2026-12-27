@@ -223,6 +223,7 @@ def github_request(
     url: str,
     token: str,
     payload: dict[str, Any] | list[str] | None = None,
+    accept: str = "application/vnd.github+json",
 ) -> Any:
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(
@@ -230,21 +231,32 @@ def github_request(
         data=data,
         headers={
             "Authorization": f"Bearer {token}",
-            "Accept": "application/vnd.github+json",
+            "Accept": accept,
             "X-GitHub-Api-Version": "2022-11-28",
             "Content-Type": "application/json",
         },
         method=method,
     )
     with urllib.request.urlopen(req, timeout=30) as resp:
-        raw = resp.read().decode("utf-8")
+        raw = resp.read().decode("utf-8", errors="replace")
+        if accept.endswith(".diff"):
+            return raw
         return json.loads(raw) if raw else None
 
 
 def upsert_sticky_comment(repo: str, pr_number: str, token: str, body: str) -> None:
-    comments_url = f"https://api.github.com/repos/{repo}/issues/{pr_number}/comments?per_page=100"
-    comments = github_request("GET", comments_url, token) or []
-    existing = next((c for c in comments if MARKER in (c.get("body") or "")), None)
+    existing = None
+    page = 1
+    while True:
+        comments_url = (
+            f"https://api.github.com/repos/{repo}/issues/{pr_number}/comments"
+            f"?per_page=100&page={page}"
+        )
+        comments = github_request("GET", comments_url, token) or []
+        existing = next((c for c in comments if MARKER in (c.get("body") or "")), None)
+        if existing or len(comments) < 100:
+            break
+        page += 1
     if existing:
         patch_url = f"https://api.github.com/repos/{repo}/issues/comments/{existing['id']}"
         github_request("PATCH", patch_url, token, {"body": body})
@@ -302,6 +314,15 @@ def run_git_diff(base_sha: str, head_sha: str) -> str:
     return result.stdout
 
 
+def fetch_pr_diff(repo: str, pr_number: str, token: str) -> str:
+    return github_request(
+        "GET",
+        f"https://api.github.com/repos/{repo}/pulls/{pr_number}",
+        token,
+        accept="application/vnd.github.v3.diff",
+    )
+
+
 def main() -> int:
     api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
     if not api_key:
@@ -319,9 +340,12 @@ def main() -> int:
         return 0
 
     pr = github_request("GET", f"https://api.github.com/repos/{repo}/pulls/{pr_number}", token)
-    base_sha = pr["base"]["sha"]
+    head_repo = ((pr.get("head") or {}).get("repo") or {}).get("full_name", "")
+    if pr.get("draft") or head_repo.lower() != repo.lower():
+        print(f"跳过 PR #{pr_number}（draft 或非本仓库分支：{head_repo or 'unknown'}）。")
+        return 0
     head_sha = pr["head"]["sha"]
-    diff_text = run_git_diff(base_sha, head_sha)
+    diff_text = fetch_pr_diff(repo, pr_number, token)
     filtered, truncated, files = filter_diff(diff_text)
     doc_hits = scan_doc_prohibited_terms(diff_text)
 

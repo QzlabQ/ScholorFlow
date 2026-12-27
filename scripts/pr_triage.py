@@ -52,7 +52,7 @@ def run_gh_json(args: list[str]) -> Any:
     return json.loads(result.stdout) if result.stdout.strip() else None
 
 
-def run_gh_text(args: list[str], timeout: int = 60) -> str:
+def run_gh_text(args: list[str], timeout: int = 60) -> tuple[bool, str]:
     result = subprocess.run(
         ["gh", *args],
         check=False,
@@ -62,7 +62,7 @@ def run_gh_text(args: list[str], timeout: int = 60) -> str:
         errors="replace",
         timeout=timeout,
     )
-    return result.stdout if result.returncode == 0 else ""
+    return result.returncode == 0, (result.stdout if result.returncode == 0 else "")
 
 
 def summarize_checks(pr: dict[str, Any]) -> tuple[str, list[str]]:
@@ -73,9 +73,13 @@ def summarize_checks(pr: dict[str, Any]) -> tuple[str, list[str]]:
         name = check.get("name") or check.get("context") or "unknown"
         conclusion = (check.get("conclusion") or "").upper()
         status = (check.get("status") or "").upper()
-        if conclusion in {"FAILURE", "CANCELLED", "TIMED_OUT", "ERROR"}:
+        state = (check.get("state") or "").upper()
+        if conclusion in {"FAILURE", "CANCELLED", "TIMED_OUT", "ERROR"} or state in {
+            "FAILURE",
+            "ERROR",
+        }:
             failed.append(name)
-        elif status and status != "COMPLETED":
+        elif (status and status != "COMPLETED") or state in {"PENDING", "EXPECTED"}:
             pending = True
     if failed:
         return "failed", failed
@@ -125,7 +129,12 @@ def triage_one_pr(
         base_info["bucket"] = classify_bucket(base_info)
         return base_info
 
-    diff_text = run_gh_text(["pr", "diff", str(number), "-R", repo], timeout=90)
+    ok, diff_text = run_gh_text(["pr", "diff", str(number), "-R", repo], timeout=90)
+    if not ok:
+        base_info["ai_verdict"] = "error"
+        base_info["ai_summary"] = "获取 PR diff 失败"
+        base_info["bucket"] = classify_bucket(base_info)
+        return base_info
     filtered, truncated, _ = filter_diff(diff_text, max_chars=24000)
     doc_hits = scan_doc_prohibited_terms(diff_text)
     base_info["doc_hits"] = doc_hits

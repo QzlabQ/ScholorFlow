@@ -122,6 +122,12 @@ class AiReviewTests(unittest.TestCase):
             ),
             "ready",
         )
+        self.assertEqual(
+            pr_triage.classify_bucket(
+                {"mergeable": "MERGEABLE", "ci_state": "passed", "ai_verdict": "error"}
+            ),
+            "other",
+        )
 
 
 if __name__ == "__main__":

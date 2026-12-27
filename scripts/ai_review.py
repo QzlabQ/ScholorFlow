@@ -49,6 +49,7 @@ SYSTEM_PROMPT = (
     "请仅拦截真实缺陷：功能/逻辑错误、接口或数据库契约违背、安全/密钥泄露、明显的测试缺漏或破坏已有行为。\n"
     "不要因为代码风格、命名偏好、注释、文档措辞或微小重构判定为 needs_fix；这类建议放进 notes。\n"
     "输出中文，遵循简洁陈述，不要使用：闭环、链路、落地、对齐、全绿、痛点、补齐、颗粒度。\n"
+    "最多列出 5 个 blocking_issues 和 5 条 notes，每条尽量精简；JSON 字符串正文中的引号请改用中文引号或反引号，避免未转义双引号。\n"
     "必须返回严格 JSON 对象，结构如下：\n"
     '{"verdict":"pass"|"needs_fix","summary":"一句话结论",'
     '"blocking_issues":[{"path":"文件路径","line":"行号或位置","issue":"问题","suggestion":"最小修复建议"}],'
@@ -79,7 +80,7 @@ def deepseek_chat(
     payload: dict[str, Any] = {
         "model": model,
         "temperature": 0.1,
-        "max_tokens": 1200,
+        "max_tokens": 1800,
         "stream": False,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
@@ -90,24 +91,31 @@ def deepseek_chat(
         payload["thinking"] = {"type": "disabled"}
     if os.environ.get("DEEPSEEK_JSON_MODE", "1").strip() != "0":
         payload["response_format"] = {"type": "json_object"}
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        },
-        method="POST",
-    )
     print(f"调用模型接口：model={model}，prompt={len(prompt)} chars，timeout={timeout}s")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as err:
-        detail = err.read().decode("utf-8", errors="replace")[:500]
-        raise RuntimeError(f"模型接口返回 HTTP {err.code}: {detail}") from err
-    content = data["choices"][0]["message"]["content"]
-    return normalize_review(extract_json_object(content))
+    last_error: Exception | None = None
+    for attempt in range(2):
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as err:
+            detail = err.read().decode("utf-8", errors="replace")[:500]
+            raise RuntimeError(f"模型接口返回 HTTP {err.code}: {detail}") from err
+        content = data["choices"][0]["message"]["content"]
+        try:
+            return normalize_review(extract_json_object(content))
+        except json.JSONDecodeError as err:
+            last_error = err
+            print(f"第 {attempt + 1} 次返回的 JSON 解析失败（{err}），准备重试。")
+    raise RuntimeError(f"模型连续两次返回无效 JSON：{last_error}")
 
 
 def normalize_review(raw: dict[str, Any]) -> dict[str, Any]:

@@ -91,6 +91,8 @@ def classify_bucket(item: dict[str, Any]) -> str:
         return "conflict"
     if item["ci_state"] == "failed" or item["ai_verdict"] == "needs_fix":
         return "needs_fix"
+    if item["ai_verdict"] == "error":
+        return "other"
     if item["mergeable"] == "MERGEABLE" and item["ci_state"] in {"passed", "none"}:
         return "ready"
     return "other"

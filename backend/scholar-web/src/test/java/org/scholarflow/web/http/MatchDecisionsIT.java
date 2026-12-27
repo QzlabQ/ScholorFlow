@@ -1,6 +1,7 @@
 package org.scholarflow.web.http;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import jakarta.servlet.http.Cookie;
@@ -10,6 +11,7 @@ import java.sql.SQLException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
@@ -21,7 +23,10 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.io.TempDir;
 import org.scholarflow.auth.api.Accounts;
 import org.scholarflow.auth.api.Sessions;
+import org.scholarflow.common.api.Operator;
+import org.scholarflow.common.api.RequestContext;
 import org.scholarflow.common.testing.RoleDatabase;
+import org.scholarflow.processing.api.MatchDecisions;
 import org.scholarflow.web.WebApplication;
 import org.scholarflow.web.security.CsrfTokens;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -30,6 +35,7 @@ import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -796,5 +802,225 @@ class MatchDecisionsIT {
         } finally {
             Files.move(offline, dir);
         }
+    }
+
+    private UUID insertProfileSource(UUID scholarId, UUID institutionId) throws Exception {
+        try (var conn = database.openConnection(RoleDatabase.Role.WORKER)) {
+            var worker = workerClient(conn);
+            UUID recordId =
+                    worker.sql(
+                                    """
+                    INSERT INTO source_record(source_id,source_url,collected_at,last_seen_at,license_note,raw_ref,digest)
+                    VALUES (?,'https://source.invalid/profile',now(),now(),'fixture','private/raw',repeat(md5(gen_random_uuid()::text),2))
+                    RETURNING id
+                    """)
+                            .param(sourceA)
+                            .query(UUID.class)
+                            .single();
+            UUID profileSourceId =
+                    worker.sql(
+                                    """
+                    INSERT INTO profile_source(scholar_id,institution_id,record_id,display_allowed)
+                    VALUES (?,?,?,false) RETURNING id
+                    """)
+                            .params(scholarId, institutionId, recordId)
+                            .query(UUID.class)
+                            .single();
+            conn.commit();
+            return profileSourceId;
+        }
+    }
+
+    @Test
+    void rejectsStaleSnapshotAfterLateAssociationAndRestoresOnUndoRetry() throws Exception {
+        var matchDecisions = app.getBean(MatchDecisions.class);
+        var tx = app.getBean(TransactionTemplate.class);
+
+        UUID inst =
+                db.sql(
+                                "INSERT INTO institution(name,is_public) VALUES ('关联核对机构',true) RETURNING id")
+                        .query(UUID.class)
+                        .single();
+        UUID schMaster =
+                db.sql("INSERT INTO scholar(name,is_public) VALUES ('周恒',true) RETURNING id")
+                        .query(UUID.class)
+                        .single();
+        UUID schAbsorbed =
+                db.sql("INSERT INTO scholar(name,is_public) VALUES ('周恒',false) RETURNING id")
+                        .query(UUID.class)
+                        .single();
+        UUID schCand = insertCandidate("scholar", schMaster, schAbsorbed, "high", "match-v1", null);
+
+        var staleScholarSnapshot =
+                matchDecisions.prepareMergeSnapshot(schCand, schMaster).orElseThrow();
+        UUID lateAffId =
+                db.sql(
+                                "INSERT INTO affiliation(scholar_id,institution_id,evidence_ref) VALUES (?,?,'late-aff') RETURNING id")
+                        .params(schAbsorbed, inst)
+                        .query(UUID.class)
+                        .single();
+        UUID lateScholarProfileSourceId = insertProfileSource(schAbsorbed, null);
+        assertThat(
+                        db.sql("SELECT version FROM scholar WHERE id=?")
+                                .param(schAbsorbed)
+                                .query(Long.class)
+                                .single())
+                .isEqualTo(1L);
+
+        assertThatThrownBy(
+                        () ->
+                                tx.executeWithoutResult(
+                                        status ->
+                                                matchDecisions.decide(
+                                                        new RequestContext(
+                                                                UUID.randomUUID(),
+                                                                "1.0",
+                                                                Optional.of(
+                                                                        new Operator.Human(
+                                                                                admin.id()))),
+                                                        schCand,
+                                                        new MatchDecisions.Request(
+                                                                MatchDecisions.Decision.accepted,
+                                                                1L,
+                                                                1L,
+                                                                "match-v1",
+                                                                schMaster,
+                                                                List.of()),
+                                                        UUID.randomUUID(),
+                                                        "matching/merges/stale.json",
+                                                        staleScholarSnapshot.json())))
+                .isInstanceOf(MatchDecisions.Conflict.class);
+        assertThat(
+                        db.sql("SELECT decision FROM match_candidate WHERE id=?")
+                                .param(schCand)
+                                .query(String.class)
+                                .single())
+                .isEqualTo("pending");
+
+        var schMerged =
+                postJson(
+                        "/match-candidates/" + schCand + "/decisions",
+                        admin,
+                        UUID.randomUUID(),
+                        decisionBody("accepted", 1, 1, schMaster, null),
+                        200);
+        UUID schMergeId = UUID.fromString(schMerged.get("merge_id").asString());
+        assertThat(
+                        db.sql("SELECT scholar_id FROM affiliation WHERE id=?")
+                                .param(lateAffId)
+                                .query(UUID.class)
+                                .single())
+                .isEqualTo(schMaster);
+        assertThat(
+                        db.sql("SELECT scholar_id FROM profile_source WHERE id=?")
+                                .param(lateScholarProfileSourceId)
+                                .query(UUID.class)
+                                .single())
+                .isEqualTo(schMaster);
+
+        postJson(
+                "/merges/" + schMergeId + "/reversals", admin, UUID.randomUUID(), undoBody(2), 200);
+        assertThat(
+                        db.sql("SELECT scholar_id FROM affiliation WHERE id=?")
+                                .param(lateAffId)
+                                .query(UUID.class)
+                                .single())
+                .isEqualTo(schAbsorbed);
+        assertThat(
+                        db.sql("SELECT scholar_id FROM profile_source WHERE id=?")
+                                .param(lateScholarProfileSourceId)
+                                .query(UUID.class)
+                                .single())
+                .isEqualTo(schAbsorbed);
+
+        UUID instMaster =
+                db.sql("INSERT INTO institution(name,is_public) VALUES ('保留院系',true) RETURNING id")
+                        .query(UUID.class)
+                        .single();
+        UUID instAbsorbed =
+                db.sql("INSERT INTO institution(name,is_public) VALUES ('合并院系',false) RETURNING id")
+                        .query(UUID.class)
+                        .single();
+        UUID instCand =
+                insertCandidate("institution", instMaster, instAbsorbed, "high", "match-v1", null);
+        var staleInstSnapshot =
+                matchDecisions.prepareMergeSnapshot(instCand, instMaster).orElseThrow();
+        UUID lateInstAffId =
+                db.sql(
+                                "INSERT INTO affiliation(scholar_id,institution_id,evidence_ref) VALUES (?,?,'late-inst-aff') RETURNING id")
+                        .params(schMaster, instAbsorbed)
+                        .query(UUID.class)
+                        .single();
+        UUID lateInstProfileSourceId = insertProfileSource(null, instAbsorbed);
+        assertThat(
+                        db.sql("SELECT version FROM institution WHERE id=?")
+                                .param(instAbsorbed)
+                                .query(Long.class)
+                                .single())
+                .isEqualTo(1L);
+
+        assertThatThrownBy(
+                        () ->
+                                tx.executeWithoutResult(
+                                        status ->
+                                                matchDecisions.decide(
+                                                        new RequestContext(
+                                                                UUID.randomUUID(),
+                                                                "1.0",
+                                                                Optional.of(
+                                                                        new Operator.Human(
+                                                                                admin.id()))),
+                                                        instCand,
+                                                        new MatchDecisions.Request(
+                                                                MatchDecisions.Decision.accepted,
+                                                                1L,
+                                                                1L,
+                                                                "match-v1",
+                                                                instMaster,
+                                                                List.of()),
+                                                        UUID.randomUUID(),
+                                                        "matching/merges/stale-inst.json",
+                                                        staleInstSnapshot.json())))
+                .isInstanceOf(MatchDecisions.Conflict.class);
+
+        var instMerged =
+                postJson(
+                        "/match-candidates/" + instCand + "/decisions",
+                        admin,
+                        UUID.randomUUID(),
+                        decisionBody("accepted", 1, 1, instMaster, null),
+                        200);
+        UUID instMergeId = UUID.fromString(instMerged.get("merge_id").asString());
+        assertThat(
+                        db.sql("SELECT institution_id FROM affiliation WHERE id=?")
+                                .param(lateInstAffId)
+                                .query(UUID.class)
+                                .single())
+                .isEqualTo(instMaster);
+        assertThat(
+                        db.sql("SELECT institution_id FROM profile_source WHERE id=?")
+                                .param(lateInstProfileSourceId)
+                                .query(UUID.class)
+                                .single())
+                .isEqualTo(instMaster);
+
+        postJson(
+                "/merges/" + instMergeId + "/reversals",
+                admin,
+                UUID.randomUUID(),
+                undoBody(2),
+                200);
+        assertThat(
+                        db.sql("SELECT institution_id FROM affiliation WHERE id=?")
+                                .param(lateInstAffId)
+                                .query(UUID.class)
+                                .single())
+                .isEqualTo(instAbsorbed);
+        assertThat(
+                        db.sql("SELECT institution_id FROM profile_source WHERE id=?")
+                                .param(lateInstProfileSourceId)
+                                .query(UUID.class)
+                                .single())
+                .isEqualTo(instAbsorbed);
     }
 }

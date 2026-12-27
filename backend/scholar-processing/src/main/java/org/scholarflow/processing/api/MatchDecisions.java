@@ -66,7 +66,8 @@ public interface MatchDecisions {
             UUID candidateId,
             Request request,
             UUID reasonEvidenceId,
-            String mergeBeforeRef);
+            String mergeBeforeRef,
+            String mergeBeforeJson);
 
     Result replayDecision(UUID candidateId, Decision decision, UUID mergeId, Long recordVersion);
 

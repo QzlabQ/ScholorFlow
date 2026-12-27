@@ -75,20 +75,20 @@ public class CandidateDecisions {
                                 "text/plain; charset=utf-8");
         ObjectReference snapshotRef = null;
         String mergeBeforeRef = null;
+        String mergeBeforeJson = null;
         if (!exists && body.decision() == Decision.accepted) {
             var snap = decisions.prepareMergeSnapshot(candidateId, body.masterId());
             if (snap.isPresent()) {
+                mergeBeforeJson = snap.get().json();
                 mergeBeforeRef = "matching/merges/" + UUID.randomUUID() + ".json";
                 snapshotRef =
-                        putText(
-                                mergeBeforeRef,
-                                snap.get().json(),
-                                "application/json; charset=utf-8");
+                        putText(mergeBeforeRef, mergeBeforeJson, "application/json; charset=utf-8");
             }
         }
         final ObjectReference cleanReason = reasonRef;
         final ObjectReference cleanSnapshot = snapshotRef;
         final String beforeRef = mergeBeforeRef;
+        final String beforeJson = mergeBeforeJson;
 
         Outcome outcome =
                 receipts.execute(
@@ -109,7 +109,12 @@ public class CandidateDecisions {
                             }
                             var res =
                                     decisions.decide(
-                                            context, candidateId, body, reasonId, beforeRef);
+                                            context,
+                                            candidateId,
+                                            body,
+                                            reasonId,
+                                            beforeRef,
+                                            beforeJson);
                             return new WriteReceipts.Result(200, encodeDecision(res));
                         });
         if (outcome.replayed()) {

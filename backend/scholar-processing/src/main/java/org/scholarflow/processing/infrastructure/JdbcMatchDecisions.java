@@ -116,7 +116,8 @@ public class JdbcMatchDecisions implements MatchDecisions {
             UUID candidateId,
             Request request,
             UUID reasonEvidenceId,
-            String mergeBeforeRef) {
+            String mergeBeforeRef,
+            String mergeBeforeJson) {
         UUID actor = requireHuman(context);
         if (reasonEvidenceId == null) throw new IllegalArgumentException("Missing evidence id");
         CandidateRow row =
@@ -143,7 +144,8 @@ public class JdbcMatchDecisions implements MatchDecisions {
         if ("contribution_scholar".equals(c.entityType())) {
             return confirmContribution(context, actor, row, request, reasonEvidenceId);
         }
-        return mergeEntities(context, actor, row, request, reasonEvidenceId, mergeBeforeRef);
+        return mergeEntities(
+                context, actor, row, request, reasonEvidenceId, mergeBeforeRef, mergeBeforeJson);
     }
 
     @Override
@@ -319,14 +321,18 @@ public class JdbcMatchDecisions implements MatchDecisions {
             CandidateRow row,
             Request request,
             UUID reasonEvidenceId,
-            String mergeBeforeRef) {
+            String mergeBeforeRef,
+            String mergeBeforeJson) {
         Candidate c = row.candidate();
         String entityType = c.entityType();
         UUID masterId = request.masterId();
         if (masterId == null || (!masterId.equals(c.leftId()) && !masterId.equals(c.rightId()))) {
             throw new InvalidInput("确认同类对象合并时必须指定保留对象");
         }
-        if (mergeBeforeRef == null || mergeBeforeRef.isBlank()) {
+        if (mergeBeforeRef == null
+                || mergeBeforeRef.isBlank()
+                || mergeBeforeJson == null
+                || mergeBeforeJson.isBlank()) {
             throw new IllegalArgumentException("Missing merge snapshot reference");
         }
         UUID absorbedId = masterId.equals(c.leftId()) ? c.rightId() : c.leftId();
@@ -341,6 +347,9 @@ public class JdbcMatchDecisions implements MatchDecisions {
         ensureNotAbsorbed(entityType, absorbedId);
 
         SnapshotData snap = capture(jdbc, entityType, c.candidateId(), masterId, absorbedId);
+        if (!matches(snap, mergeBeforeJson)) {
+            throw new Conflict("合并前对象状态或关联已变化，请重试");
+        }
         ensureAbsorbedPrivate(entityType, snap.absorbedFields());
         ensureNoIdentifierConflict(
                 entityType, row.evidenceJson(), snap, currentLeftVersion, currentRightVersion);

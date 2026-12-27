@@ -53,6 +53,14 @@ final class MergeSnapshotSupport {
         return JSON.writeValueAsString(data);
     }
 
+    static boolean matches(SnapshotData actual, String expectedJson) {
+        try {
+            return JSON.readTree(serialize(actual)).equals(JSON.readTree(expectedJson));
+        } catch (RuntimeException invalid) {
+            return false;
+        }
+    }
+
     static SnapshotData deserialize(String json) {
         JsonNode root = JSON.readTree(json);
         return new SnapshotData(

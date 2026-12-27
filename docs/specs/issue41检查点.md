@@ -1,4 +1,4 @@
-# Issue #41 人工确认记录
+# Issue #41 检查点
 
 关联任务：[Issue #41](https://github.com/QzlabQ/ScholorFlow/issues/41) · [MOD-05](MOD-05.md)
 

@@ -77,11 +77,12 @@ final class ClaimController {
             consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     ResponseEntity<ClaimWrites.UploadReceipt> uploadProof(
             @PathVariable String applicationId,
-            @RequestPart("file") MultipartFile file,
+            @RequestPart("file") List<MultipartFile> files,
             @RequestHeader("Idempotency-Key") UUID key,
             HttpServletRequest request) {
+        if (files.size() != 1) throw invalid();
         UUID id = id(applicationId);
-        var receipt = writes.uploadProof(call(request, key), id, ProofFile.read(file));
+        var receipt = writes.uploadProof(call(request, key), id, ProofFile.read(files.get(0)));
         return ResponseEntity.created(
                         URI.create(
                                 "/api/v1/claims/" + id + "/attachments/" + receipt.attachmentId()))

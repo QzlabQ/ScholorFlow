@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import jakarta.servlet.http.Cookie;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
@@ -40,6 +41,7 @@ class ClaimDraftIT {
     private MockMvc mvc;
     private User me, other, reviewer;
     private UUID portal;
+    private Path storageRoot;
 
     private record User(UUID id, Cookie session, String csrf) {
         @Override
@@ -50,6 +52,7 @@ class ClaimDraftIT {
 
     @BeforeAll
     void start(@TempDir Path storage) throws Exception {
+        storageRoot = storage;
         app = db.start(WebApplication.class, storage, RoleDatabase.Role.WEB);
         jdbc = app.getBean(JdbcClient.class);
         mapper = app.getBean(ObjectMapper.class);
@@ -219,6 +222,58 @@ class ClaimDraftIT {
                                 .secure(true)
                                 .cookie(reviewer.session())),
                 404);
+    }
+
+    @Test
+    void rejectsMultipleProofPartsBeforeWritingAnAttachment() throws Exception {
+        UUID application = create(me, portal());
+        byte[] pdf = "%PDF-1.7\nprivate proof".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        var response =
+                mvc.perform(
+                        multipart(ROOT + "/" + application + "/attachments")
+                                .file(
+                                        new MockMultipartFile(
+                                                "file", "one.pdf", "application/pdf", pdf))
+                                .file(
+                                        new MockMultipartFile(
+                                                "file", "two.pdf", "application/pdf", pdf))
+                                .secure(true)
+                                .cookie(me.session())
+                                .header("Origin", "https://localhost")
+                                .header("X-CSRF-Token", me.csrf())
+                                .header("Idempotency-Key", UUID.randomUUID().toString()));
+        json(response, 400);
+        assertThat(
+                        jdbc.sql("SELECT count(*) FROM claim_attachment WHERE application_id=?")
+                                .param(application)
+                                .query(Integer.class)
+                                .single())
+                .isZero();
+    }
+
+    @Test
+    void storageFailureReturns503KeepsDraftAndAllowsRetry() throws Exception {
+        UUID application = create(me, portal());
+        byte[] pdf = "%PDF-1.7\nprivate proof".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        UUID key = UUID.randomUUID();
+        Path proof = storageRoot.resolve("proof");
+        Path unavailable = storageRoot.resolve("proof-disabled");
+        Files.move(proof, unavailable);
+        try {
+            json(upload(me, application, key, pdf, "proof.pdf"), 503);
+            var detail = read(me, "/" + application, 200);
+            assertThat(detail.at("/claim/state").asText()).isEqualTo("draft");
+            assertThat(detail.at("/draft_version").asLong()).isZero();
+            assertThat(
+                            jdbc.sql("SELECT count(*) FROM claim_attachment WHERE application_id=?")
+                                    .param(application)
+                                    .query(Integer.class)
+                                    .single())
+                    .isZero();
+        } finally {
+            Files.move(unavailable, proof);
+        }
+        json(upload(me, application, key, pdf, "proof.pdf"), 201);
     }
 
     @Test

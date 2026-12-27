@@ -3,7 +3,7 @@
  * Do not make direct changes to the file.
  */
 
-// 接口定义文件摘要 (SHA-256) 514658b4e09b70aa20653fddbcedc9f2f1b4e5b4f128d9137d634a9436bf1709
+// 接口定义文件摘要 (SHA-256) 1e3a5853058cdf3344ad5f7dc48261c1fd20a77fef77087b808e27066e500822
 
 export interface paths {
   '/sessions': {
@@ -991,7 +991,7 @@ export interface paths {
     }
     /**
      * 查看两端证据与得分
-     * @description 分项说明算法版本、证据冲突和两端资料版本。署名的版本取所属成果版本。
+     * @description 仅审核人或管理员可读取。返回比对时保存的两端资料、缺项、冲突和分项得分，并返回当前资料版本；署名的版本取所属成果版本。原件摘要不包含私有存储引用或证明正文。
      */
     get: operations['matchDetail']
     put?: never
@@ -2680,6 +2680,43 @@ export interface components {
       /** @description 后续页仍有可返回的结果。 */
       has_next: boolean
     }
+    /** @description 比对时保存的可展示原件摘要；字段不适用于当前对象时使用空数组或省略可选属性。 */
+    MatchOriginal: {
+      /** Format: uuid */
+      object_id: string
+      /**
+       * Format: uuid
+       * @description 成果原件编号；人员或机构无对应原件时省略。
+       */
+      record_id?: string
+      /** @enum {string} */
+      kind: 'achievement' | 'scholar' | 'institution' | 'contribution'
+      label: string
+      /** @description 比对时保存的版本；尚未生成正式版本时为 0。署名取所属成果版本。 */
+      version: number
+      year?: number | null
+      identifiers: {
+        type: string
+        value: string
+      }[]
+      authors: string[]
+      institutions: string[]
+      venue?: string
+      affiliations: {
+        /** Format: uuid */
+        institution_id: string
+        /** Format: date */
+        start: string | null
+        /** Format: date */
+        end: string | null
+      }[]
+      source_name?: string
+      source_record_id?: string
+      /** Format: uri */
+      source_url?: string
+      /** Format: date-time */
+      collected_at?: string
+    }
     MatchDetail: {
       /**
        * Format: uuid
@@ -2691,6 +2728,10 @@ export interface components {
       candidate: components['schemas']['Candidate']
       left_label: string
       right_label: string
+      left_original: components['schemas']['MatchOriginal']
+      right_original: components['schemas']['MatchOriginal']
+      missing_left: string[]
+      missing_right: string[]
       evidence_summary: string
       feature_scores: {
         feature: string

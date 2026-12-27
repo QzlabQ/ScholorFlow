@@ -32,6 +32,7 @@ public class StatisticsModule {
     @Bean
     RelationStatistics relationStatistics(
             JdbcStatisticsRepository repository, Clock statisticsClock) {
-        return new PublicRelationStatistics(repository::loadRelations, statisticsClock);
+        return new PublicRelationStatistics(
+                repository::loadRelations, repository::currentPublicVersion, statisticsClock);
     }
 }

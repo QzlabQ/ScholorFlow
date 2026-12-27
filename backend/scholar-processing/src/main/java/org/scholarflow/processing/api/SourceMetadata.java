@@ -2,6 +2,7 @@ package org.scholarflow.processing.api;
 
 import java.net.URI;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -16,10 +17,18 @@ public record SourceMetadata(
         Text.require(sourceName, "sourceName", 200);
         Objects.requireNonNull(sourceUrl, "sourceUrl");
         if (sourceUrl.getHost() == null
+                || sourceUrl.getRawUserInfo() != null
                 || !(("http".equalsIgnoreCase(sourceUrl.getScheme()))
                         || "https".equalsIgnoreCase(sourceUrl.getScheme()))) {
-            throw new IllegalArgumentException("sourceUrl must be an HTTP or HTTPS address");
+            throw new IllegalArgumentException(
+                    "sourceUrl must be an HTTP or HTTPS address without credentials");
         }
+        // 数据库要求小写协议名，路径和查询参数保留原有大小写与转义。
+        String scheme = sourceUrl.getScheme();
+        sourceUrl =
+                URI.create(
+                        scheme.toLowerCase(Locale.ROOT)
+                                + sourceUrl.toString().substring(scheme.length()));
         Objects.requireNonNull(collectedAt, "collectedAt");
         Text.require(licenseNote, "licenseNote", 2_000);
         Objects.requireNonNull(sourceRecordId, "sourceRecordId");

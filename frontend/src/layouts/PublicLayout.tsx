@@ -57,7 +57,7 @@ export function PublicLayout({
   authPage?: boolean
 }) {
   const location = useLocation()
-  const onSearchPage = location.pathname === '/'
+  const links = { '/': '成果检索', '/corrections': '纠错与申诉' }
 
   return (
     <>
@@ -79,14 +79,17 @@ export function PublicLayout({
             </svg>
             <span aria-hidden="true">ScholarFlow</span>
           </Link>
-          <nav aria-label="公开页面" className="flex h-full">
-            <Link
-              aria-current={onSearchPage ? 'page' : undefined}
-              className={`grid place-items-center border-b-3 px-2 ${onSearchPage ? 'border-primary font-bold text-primary' : 'border-transparent text-text hover:text-primary'}`}
-              to="/"
-            >
-              成果检索
-            </Link>
+          <nav aria-label="公开页面" className="flex h-full gap-5">
+            {Object.entries(links).map(([to, label]) => (
+              <Link
+                key={to}
+                aria-current={location.pathname === to ? 'page' : undefined}
+                className="grid place-items-center border-b-3 border-transparent px-2 text-text hover:text-primary aria-[current=page]:border-primary aria-[current=page]:font-bold aria-[current=page]:text-primary"
+                to={to}
+              >
+                {label}
+              </Link>
+            ))}
           </nav>
           {!authPage && (
             <nav aria-label="账号与工作区" className="ml-auto flex items-center gap-5">

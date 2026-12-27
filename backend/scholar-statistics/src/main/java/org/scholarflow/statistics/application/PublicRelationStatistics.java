@@ -2,6 +2,7 @@ package org.scholarflow.statistics.application;
 
 import java.math.BigInteger;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -11,6 +12,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import org.scholarflow.statistics.api.RelationStatistics;
 import org.scholarflow.statistics.api.StatisticsQuery.AchievementType;
@@ -19,6 +21,7 @@ import org.scholarflow.statistics.domain.PublicWork;
 import org.scholarflow.statistics.domain.StatisticsSnapshot;
 
 public final class PublicRelationStatistics implements RelationStatistics {
+    private static final Duration CACHE_TTL = Duration.ofSeconds(60);
     // PostgreSQL 按无符号字节比较 UUID，Java UUID.compareTo 按两个有符号长整数比较。
     private static final Comparator<UUID> ID_ORDER =
             (a, b) -> {
@@ -32,14 +35,26 @@ public final class PublicRelationStatistics implements RelationStatistics {
             };
     private final Supplier<StatisticsSnapshot> snapshots;
     private final Clock clock;
+    private final LongSupplier publicVersion;
+    private final VersionedResultCache<RankingQuery, Ranking> rankings =
+            new VersionedResultCache<>(CACHE_TTL, 256);
+    private final VersionedResultCache<NetworkQuery, Network> networks =
+            new VersionedResultCache<>(CACHE_TTL, 256);
 
-    public PublicRelationStatistics(Supplier<StatisticsSnapshot> snapshots, Clock clock) {
+    public PublicRelationStatistics(
+            Supplier<StatisticsSnapshot> snapshots, LongSupplier publicVersion, Clock clock) {
         this.snapshots = Objects.requireNonNull(snapshots);
+        this.publicVersion = Objects.requireNonNull(publicVersion);
         this.clock = Objects.requireNonNull(clock);
     }
 
     @Override
     public Ranking ranking(RankingQuery query) {
+        long version = publicVersion.getAsLong();
+        return rankings.get(version, query, () -> calculateRanking(query));
+    }
+
+    private Ranking calculateRanking(RankingQuery query) {
         var snapshot = snapshots.get();
         var works = PublicWorks.selectWorks(snapshot.works(), query.filters(), DomainMode.PRIMARY);
         Map<UUID, Integer> counts = new HashMap<>();
@@ -80,6 +95,11 @@ public final class PublicRelationStatistics implements RelationStatistics {
 
     @Override
     public Network network(NetworkQuery query) {
+        long version = publicVersion.getAsLong();
+        return networks.get(version, query, () -> calculateNetwork(query));
+    }
+
+    private Network calculateNetwork(NetworkQuery query) {
         var snapshot = snapshots.get();
         var works = PublicWorks.selectWorks(snapshot.works(), query.filters(), DomainMode.PRIMARY);
         Map<Pair, Integer> weights = new HashMap<>();

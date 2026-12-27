@@ -190,6 +190,23 @@ it('重新核实同一会话保留查询，切换账号清除回执、草稿并�
   await expect(previous.send()).rejects.toMatchObject({ name: 'AbortError' })
 })
 
+it('回焦时已确认同一账号，迟到的操作前核验不能覆盖新结果或放行旧提交', async () => {
+  const { refresh, read, verify, transport } = setup(createMockFetch('success'))
+  const initial = await refresh()
+  let resume!: () => void
+  transport.mockImplementationOnce(async (_, init) => {
+    await new Promise<void>((resolve) => {
+      resume = resolve
+    })
+    return errorResponse(init)
+  })
+  const checking = verify(initial.session)
+  const latest = await refresh()
+  resume()
+  await expect(checking).resolves.toBe(false)
+  expect(read()).toEqual(latest)
+})
+
 it('T-33 重新核实账号期间退出操作不能中止核实或向另一账号发送请求', async () => {
   const mock = createMockFetch('success')
   const { refresh, logout, transport } = setup(mock)

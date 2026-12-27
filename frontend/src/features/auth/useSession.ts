@@ -5,6 +5,9 @@ type State = Pick<ReturnType<typeof createSession>, 'authenticate' | 'logout' | 
   account: Account | null
   expired: boolean
   loading: boolean
+  checking: boolean
+  initialized: boolean
+  verify: () => Promise<boolean>
   error: string | null
   retry: () => void
 }

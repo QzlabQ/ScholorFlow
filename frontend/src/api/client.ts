@@ -220,10 +220,19 @@ export function createApiClient({
             const cancelled =
               (signal?.aborted && error === signal.reason) ||
               (error instanceof DOMException && error.name === 'AbortError')
+            // 防伪值失效、限流或原纠错仍在办理时，下次手动重试须沿用原键。
+            const retryCorrection =
+              method === 'post' &&
+              path === '/corrections' &&
+              error instanceof ApiError &&
+              (error.status === 403 ||
+                error.status === 429 ||
+                (error.status === 409 && error.currentVersion === undefined))
             const transient =
               error instanceof ApiError && (error.status === 0 || error.status >= 500)
             // 获取防伪值失败时，业务请求还未发出，重试不涉及回执重放。
-            if (!sent || (replayable && (cancelled || transient))) pending = undefined
+            if (!sent || (replayable && (cancelled || transient || retryCorrection)))
+              pending = undefined
           },
         )
         return attempt

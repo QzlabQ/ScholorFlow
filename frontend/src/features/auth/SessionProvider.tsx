@@ -1,5 +1,5 @@
 import { QueryClientProvider, useQuery } from '@tanstack/react-query'
-import { Activity, useEffect, useState, type ReactNode } from 'react'
+import { Activity, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { ApiError } from '@/api/client'
 import { LoadingState } from '@/components/ui'
 import { createSession, scope, type ClientFactory } from './session'
@@ -15,6 +15,7 @@ export function SessionProvider({
   const [auth] = useState(() => createSession(createClient))
   const result = useQuery(auth.query, auth.cache)
   const session = result.data?.session ?? null
+  const verify = useCallback(() => auth.verify(session), [auth, session])
   const verifying = result.isFetching && session !== null
   const expiresAt = session?.expires_at
 
@@ -45,6 +46,9 @@ export function SessionProvider({
   const { error } = result
   const value = {
     api: auth.api,
+    verify,
+    checking: result.isFetching,
+    initialized: result.data !== undefined,
     authenticate: auth.authenticate,
     logout: auth.logout,
     account: error ? null : (session?.account ?? null),

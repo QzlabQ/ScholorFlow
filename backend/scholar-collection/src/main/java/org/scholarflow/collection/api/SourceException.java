@@ -4,6 +4,8 @@ package org.scholarflow.collection.api;
 public final class SourceException extends RuntimeException {
     public enum Kind {
         INVALID_INPUT,
+        PAYLOAD_TOO_LARGE,
+        UNSUPPORTED_MEDIA_TYPE,
         NOT_FOUND,
         CONFLICT
     }

@@ -4,7 +4,9 @@ import static org.scholarflow.common.api.ApplicationError.Code.CONFLICT;
 import static org.scholarflow.common.api.ApplicationError.Code.FORBIDDEN;
 import static org.scholarflow.common.api.ApplicationError.Code.INVALID_INPUT;
 import static org.scholarflow.common.api.ApplicationError.Code.NOT_FOUND;
+import static org.scholarflow.common.api.ApplicationError.Code.PAYLOAD_TOO_LARGE;
 import static org.scholarflow.common.api.ApplicationError.Code.UNAUTHENTICATED;
+import static org.scholarflow.common.api.ApplicationError.Code.UNSUPPORTED_MEDIA_TYPE;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Instant;
@@ -335,6 +337,9 @@ final class SourcesController {
     private static ApiFailure mapError(SourceException error) {
         return switch (error.kind()) {
             case INVALID_INPUT -> new ApiFailure(INVALID_INPUT, error.getMessage());
+            case PAYLOAD_TOO_LARGE -> new ApiFailure(PAYLOAD_TOO_LARGE, error.getMessage());
+            case UNSUPPORTED_MEDIA_TYPE ->
+                    new ApiFailure(UNSUPPORTED_MEDIA_TYPE, error.getMessage());
             case NOT_FOUND -> new ApiFailure(NOT_FOUND, error.getMessage());
             case CONFLICT -> new ApiFailure(CONFLICT, error.getMessage());
         };

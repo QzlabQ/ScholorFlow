@@ -56,16 +56,45 @@ export function createSession(makeClient: ClientFactory) {
     onSessionExpired: expire,
   })
 
-  async function restore(signal: AbortSignal) {
+  // 访客查询会话会正常收到 401，不能清除业务客户端为原请求保留的防伪值。
+  const probe = makeClient({})
+  async function read(signal?: AbortSignal) {
     try {
-      const { data } = await api.get('/sessions/current', { signal })
-      return Date.parse(data.expires_at) > Date.now() ? identity(data) : identity(null, true)
+      const { data } = await probe.get('/sessions/current', signal ? { signal } : {})
+      if (!(Date.parse(data.expires_at) > Date.now()))
+        throw new ApiError(200, 'INVALID_RESPONSE', data.request_id, '会话已到期，请重新核实身份。')
+      return data
     } catch (error) {
-      if (unauthenticated(error)) {
-        return identity(null, current()?.expired)
-      }
+      if (unauthenticated(error)) return null
       throw error
     }
+  }
+
+  async function restore(signal: AbortSignal) {
+    const session = await read(signal)
+    return identity(session, !session && !!(current()?.session || current()?.expired))
+  }
+
+  // 操作前只核实身份，不触发整页刷新。若核实期间切换了账号，旧请求不能继续。
+  async function verify(expected: Session | null) {
+    const revision = cache.getQueryState(key)?.dataUpdateCount
+    const unchanged = () =>
+      !writing &&
+      !cache.isFetching({ queryKey: key, exact: true }) &&
+      cache.getQueryState(key)?.dataUpdateCount === revision &&
+      current()?.session === expected
+    if (!unchanged()) return false
+    let session
+    try {
+      session = await read()
+    } catch (error) {
+      if (!unchanged()) return false
+      throw error
+    }
+    if (!unchanged()) return false
+    if (scope(session) === scope(expected)) return true
+    commit(session, !session)
+    return false
   }
 
   async function authenticate(mode: Mode, body: Credentials) {
@@ -134,6 +163,7 @@ export function createSession(makeClient: ClientFactory) {
     api,
     expire,
     recheck,
+    verify,
     query: {
       queryKey: key,
       queryFn: ({ signal }: { signal: AbortSignal }) => restore(signal),

@@ -53,6 +53,8 @@ function hint({ code, current_version: version }: Problem, operation: string, wa
       return '请先检查当前会话。若已注册，请用原账号登录，避免重复提交。'
     }
     if (version !== undefined) return '资料已更新到第 ' + version + ' 版，请核对后再提交。'
+    if (operation === 'POST /corrections')
+      return '请核对资料的当前版本。若刚才提交后未收到回执，稍后可用原内容重试。'
   }
   return messages[code]
 }

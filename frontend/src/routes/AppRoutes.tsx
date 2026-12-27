@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { createPath, Link, Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
 import { createAppClient } from '@/app/api'
 import { ErrorState, LoadingState } from '@/components/ui'
@@ -7,6 +8,8 @@ import { ApiPreview } from './ApiPreview'
 import { ExamplePage } from './ExamplePage'
 import { canVisit, workspacePages, type WorkspacePage } from './workspacePages'
 import { WorkspacePreview } from './WorkspacePreview'
+
+const CorrectionsRoute = lazy(() => import('./CorrectionsRoute'))
 
 function Workspace({ page }: { page?: WorkspacePage }) {
   const location = useLocation()
@@ -51,6 +54,14 @@ export function AppRoutes() {
         }
       >
         <Route path="/" element={<ExamplePage />} />
+        <Route
+          path="/corrections"
+          element={
+            <Suspense fallback={<LoadingState label="正在加载纠错与申诉" />}>
+              <CorrectionsRoute />
+            </Suspense>
+          }
+        />
         <Route
           element={
             <PublicLayout authPage>

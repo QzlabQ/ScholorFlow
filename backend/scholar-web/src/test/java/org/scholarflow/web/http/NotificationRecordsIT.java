@@ -1,12 +1,14 @@
 package org.scholarflow.web.http;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import jakarta.servlet.http.Cookie;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
@@ -14,8 +16,12 @@ import org.junit.jupiter.api.io.TempDir;
 import org.scholarflow.auth.api.ResearcherProfile;
 import org.scholarflow.auth.api.SessionGrant;
 import org.scholarflow.auth.api.Sessions;
+import org.scholarflow.common.api.Operator;
+import org.scholarflow.common.api.RequestContext;
 import org.scholarflow.common.testing.RoleDatabase;
 import org.scholarflow.web.WebApplication;
+import org.scholarflow.web.application.RequestFingerprint;
+import org.scholarflow.web.application.ResendNotice;
 import org.scholarflow.web.security.CsrfTokens;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.http.MediaType;
@@ -23,17 +29,23 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** MSG-02，T-19、T-20、T-30。通过会话和网站角色访问独立 PostgreSQL。 */
+/** MSG-02、MSG-03，T-19、T-20、T-30。通过会话和网站角色访问独立 PostgreSQL。 */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class NotificationRecordsIT {
     private static final String ROOT = "https://localhost:443/api/v1";
     private static final String INBOX = "/notifications";
     private static final String LOGS = "/audit-logs";
     private static final String READ = "{\"read\":true}";
+    private static final String RESEND =
+            """
+            {"channel":"email","expected_attempt_no":4,"reason":"secret-proof"}
+            """;
     private final RoleDatabase database = new RoleDatabase();
     private ConfigurableApplicationContext context;
     private MockMvc mvc;
@@ -359,21 +371,7 @@ class NotificationRecordsIT {
                         "INSERT INTO delivery_attempt(event_id,channel,attempt_no,state) VALUES (?,'sms',1,'pending')")
                 .param(id)
                 .update();
-        try (var worker = database.openConnection(RoleDatabase.Role.WORKER);
-                var fail =
-                        worker.prepareStatement(
-                                "UPDATE delivery_attempt SET state='failed',attempted_at=now(),error_code=? WHERE event_id=? AND channel='email' AND attempt_no=?")) {
-            for (int i = 1; i <= 4; i++) {
-                jdbc.sql(
-                                "INSERT INTO delivery_attempt(event_id,channel,attempt_no,state) VALUES (?,'email',?,'pending')")
-                        .params(id, i)
-                        .update();
-                fail.setString(1, i == 1 ? "TIMEOUT" : "private@example.invalid");
-                fail.setObject(2, id);
-                fail.setInt(3, i);
-                assertThat(fail.executeUpdate()).isOne();
-            }
-        }
+        exhaust(id);
         jdbc.sql(
                         "INSERT INTO delivery_attempt(event_id,channel,attempt_no,state,requested_by,resend_reason) VALUES (?,'email',5,'pending',?,'secret-proof')")
                 .params(id, admin.account().id())
@@ -389,5 +387,204 @@ class NotificationRecordsIT {
                 .isEqualTo(admin.account().id().toString());
         assertThat(last.at("/items/0/attempted_at").isMissingNode()).isTrue();
         assertThat(last.at("/items/1/channel").asString()).isEqualTo("sms");
+    }
+
+    private void finish(UUID id, int attempt, boolean sent) throws Exception {
+        try (var worker = database.openConnection(RoleDatabase.Role.WORKER);
+                var update =
+                        worker.prepareStatement(
+                                """
+                        UPDATE delivery_attempt SET state=?,attempted_at=now(),error_code=?
+                        WHERE event_id=? AND channel='email' AND attempt_no=?
+                        """)) {
+            update.setString(1, sent ? "sent" : "failed");
+            update.setString(2, sent ? null : attempt == 1 ? "TIMEOUT" : "private@example.invalid");
+            update.setObject(3, id);
+            update.setInt(4, attempt);
+            assertThat(update.executeUpdate()).isOne();
+        }
+    }
+
+    private void exhaust(UUID id) throws Exception {
+        for (int i = 1; i <= 4; i++) {
+            jdbc.sql(
+                            "INSERT INTO delivery_attempt(event_id,channel,attempt_no,state) VALUES (?,'email',?,'pending')")
+                    .params(id, i)
+                    .update();
+            finish(id, i, false);
+        }
+    }
+
+    private MockHttpServletRequestBuilder resend(
+            SessionGrant actor, UUID event, UUID key, String body) throws Exception {
+        String csrf = query(actor, "/sessions/csrf", 200).path("csrf_token").asString();
+        return post(ROOT + INBOX + "/" + event + "/redeliveries")
+                .cookie(cookie(actor))
+                .header("Origin", "https://localhost")
+                .header("X-CSRF-Token", csrf)
+                .header("Idempotency-Key", key.toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body);
+    }
+
+    @Test
+    void resendRequiresAdminValidInputAndExhaustedChannel() throws Exception {
+        UUID event = event(other, "2025-01-01"), key = UUID.randomUUID();
+        String guest = CsrfTokens.newGuestToken();
+        String token = context.getBean(CsrfTokens.class).issue(CsrfTokens.guestBinding(guest));
+        call(
+                post(ROOT + INBOX + "/" + event + "/redeliveries")
+                        .cookie(new Cookie(CsrfTokens.GUEST_COOKIE, guest))
+                        .header("Origin", "https://localhost")
+                        .header("X-CSRF-Token", token)
+                        .header("Idempotency-Key", key.toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(RESEND),
+                401);
+        call(resend(other, event, key, RESEND), 403);
+        call(resend(admin, event, key, RESEND).header("X-CSRF-Token", "wrong"), 403);
+        call(resend(admin, UUID.randomUUID(), key, RESEND), 404);
+        for (String body :
+                new String[] {
+                    RESEND.replace("4", "3"),
+                    RESEND.replace("4", "32767"),
+                    RESEND.replace("4", "4.1"),
+                    RESEND.replace("4", "\"4\""),
+                    RESEND.replace("secret-proof", " 　"),
+                    RESEND.replace("secret-proof", "x".repeat(2001)),
+                    RESEND.replace("email", "x".repeat(201)),
+                    RESEND.replace("email", ""),
+                    RESEND.replace("}", ",\"requested_by\":false}"),
+                    "{}"
+                }) call(resend(admin, event, key, body), 400);
+        call(resend(admin, event, key, RESEND), 409);
+        exhaust(event);
+        call(resend(admin, event, key, RESEND.replace("email", "sms")), 409);
+        assertThat(query(admin, INBOX + "/" + event + "/attempts", 200).path("total").asInt())
+                .isEqualTo(4);
+    }
+
+    @Test
+    void resendRecordsReasonOnceAndReplaysReceiptEvenAfterSuccess() throws Exception {
+        UUID id = event(other, "2025-01-01"), key = UUID.randomUUID(), trace = UUID.randomUUID();
+        exhaust(id);
+        var response =
+                mvc.perform(
+                                resend(admin, id, key, RESEND)
+                                        .secure(true)
+                                        .header("X-Request-Id", trace.toString()))
+                        .andExpect(status().isAccepted())
+                        .andExpect(
+                                header().string(
+                                                "Location",
+                                                "/api/v1/notifications/" + id + "/attempts"))
+                        .andExpect(header().string("Retry-After", "1"))
+                        .andExpect(header().string("Cache-Control", "no-store"))
+                        .andReturn()
+                        .getResponse();
+        var body = mapper.readTree(response.getContentAsByteArray());
+        assertThat(body.size()).isEqualTo(6);
+        assertThat(body.path("request_id").asString()).isEqualTo(trace.toString());
+        assertThat(body.path("event_id").asString()).isEqualTo(id.toString());
+        assertThat(body.path("channel").asString()).isEqualTo("email");
+        assertThat(body.path("attempt_no").asInt()).isEqualTo(5);
+        assertThat(body.path("state").asString()).isEqualTo("pending");
+        assertThat(
+                        jdbc.sql(
+                                        "SELECT resend_reason FROM delivery_attempt WHERE event_id=? AND requested_by=? AND attempt_no=5")
+                                .params(id, admin.account().id())
+                                .query(String.class)
+                                .single())
+                .isEqualTo("secret-proof");
+        String sixth = RESEND.replace("4", "5");
+        call(resend(admin, id, UUID.randomUUID(), sixth), 409);
+        call(resend(admin, id, key, RESEND.replace("secret-proof", "changed")), 409);
+        finish(id, 5, true);
+        var replay = call(resend(admin, id, key, RESEND), 202);
+        assertThat(replay.path("attempt_no").asInt()).isEqualTo(5);
+        assertThat(replay.path("request_id").asString()).isNotEqualTo(trace.toString());
+        call(resend(admin, id, UUID.randomUUID(), sixth), 409);
+        var log = query(admin, LOGS + "?object_id=" + id, 200);
+        assertThat(log.path("total").asInt()).isOne();
+        assertThat(log.at("/items/0/related_request_id").asString()).isEqualTo(trace.toString());
+        assertThat(query(admin, INBOX + "/" + id + "/attempts", 200).path("total").asInt())
+                .isEqualTo(5);
+    }
+
+    @Test
+    void concurrentAdminsQueueOnlyOneAttemptAndNeedFreshNumberAfterFailure() throws Exception {
+        UUID id = event(other, "2025-01-01");
+        exhaust(id);
+        var second = login("admin");
+        var start = new CyclicBarrier(2);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var a = pool.submit(() -> compete(admin, id, start));
+            var b = pool.submit(() -> compete(second, id, start));
+            assertThat(java.util.List.of(a.get(15, TimeUnit.SECONDS), b.get(15, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(202, 409);
+        }
+        finish(id, 5, false);
+        call(resend(admin, id, UUID.randomUUID(), RESEND), 409);
+        assertThat(
+                        call(resend(admin, id, UUID.randomUUID(), RESEND.replace("4", "5")), 202)
+                                .path("attempt_no")
+                                .asInt())
+                .isEqualTo(6);
+        assertThat(query(admin, INBOX + "/" + id + "/attempts", 200).path("total").asInt())
+                .isEqualTo(6);
+    }
+
+    @Test
+    void rollbackRemovesAttemptLogAndReceiptAndRevocationPreventsReplay() throws Exception {
+        var actor = login("admin");
+        UUID event = event(other, "2025-01-01"), key = UUID.randomUUID();
+        exhaust(event);
+        var service = context.getBean(ResendNotice.class);
+        var request =
+                new RequestContext(
+                        UUID.randomUUID(),
+                        "1.0",
+                        Optional.of(new Operator.Human(actor.account().id())));
+        var content = context.getBean(RequestFingerprint.class).json(mapper.readTree(RESEND));
+        var tx = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        tx.executeWithoutResult(
+                status -> {
+                    assertThat(
+                                    service.execute(
+                                            request,
+                                            event,
+                                            key,
+                                            content,
+                                            "email",
+                                            4,
+                                            "secret-proof"))
+                            .isEqualTo(5);
+                    status.setRollbackOnly();
+                });
+        assertThat(query(admin, INBOX + "/" + event + "/attempts", 200).path("total").asInt())
+                .isEqualTo(4);
+        assertThat(query(admin, LOGS + "?object_id=" + event, 200).path("total").asInt()).isZero();
+        assertThat(
+                        jdbc.sql("SELECT count(*) FROM request_receipt WHERE request_key=?")
+                                .param(key)
+                                .query(Integer.class)
+                                .single())
+                .isZero();
+        call(resend(actor, event, key, RESEND), 202);
+        jdbc.sql("UPDATE user_account SET roles='{researcher}' WHERE id=?")
+                .param(actor.account().id())
+                .update();
+        // 即使请求在角色变更前已通过网站入口，重放回执前仍需检查数据库里的权限。
+        assertThatThrownBy(
+                        () ->
+                                service.execute(
+                                        request, event, key, content, "email", 4, "secret-proof"))
+                .isInstanceOf(ResendNotice.Forbidden.class);
+    }
+
+    private int compete(SessionGrant actor, UUID event, CyclicBarrier start) throws Exception {
+        var request = resend(actor, event, UUID.randomUUID(), RESEND).secure(true);
+        start.await(10, TimeUnit.SECONDS);
+        return mvc.perform(request).andReturn().getResponse().getStatus();
     }
 }

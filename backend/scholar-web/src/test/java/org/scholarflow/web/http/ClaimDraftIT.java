@@ -222,6 +222,35 @@ class ClaimDraftIT {
     }
 
     @Test
+    void reviewerCannotDownloadSubmittedProofAfterApplicationIsWithdrawn() throws Exception {
+        UUID application = create(me, portal());
+        byte[] pdf = "%PDF-1.7\nprivate proof".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        JsonNode receipt = json(upload(me, application, UUID.randomUUID(), pdf, "proof.pdf"), 201);
+        UUID attachment = UUID.fromString(receipt.get("attachment_id").asString());
+        submit(application, me, attachment);
+
+        mvc.perform(
+                        get(ROOT + "/" + application + "/attachments/" + attachment)
+                                .secure(true)
+                                .cookie(reviewer.session()))
+                .andExpect(status().isOk());
+
+        advance(application, "withdrawn");
+
+        json(
+                mvc.perform(
+                        get(ROOT + "/" + application + "/attachments/" + attachment)
+                                .secure(true)
+                                .cookie(reviewer.session())),
+                404);
+        mvc.perform(
+                        get(ROOT + "/" + application + "/attachments/" + attachment)
+                                .secure(true)
+                                .cookie(me.session()))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     void rejectsForgedTypesAndUploadsOutsideDraftStates() throws Exception {
         UUID application = create(me, portal());
         var forged =

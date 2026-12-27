@@ -4047,7 +4047,7 @@ paths:
       - 资料复核
       summary: 查看两端证据与得分
       operationId: matchDetail
-      description: 分项说明算法版本、证据冲突和两端资料版本。署名的版本取所属成果版本。
+      description: 仅审核人或管理员可读取。返回比对时保存的两端资料、缺项、冲突和分项得分，并返回当前资料版本；署名的版本取所属成果版本。原件摘要不包含私有存储引用或证明正文。
       security:
       - cookieAuth: []
       parameters:
@@ -9025,6 +9025,54 @@ components:
       - page
       - page_size
       - has_next
+    MatchOriginal:
+      type: object
+      additionalProperties: false
+      description: 比对时保存的可展示原件摘要；字段不适用于当前对象时使用空数组或省略可选属性。
+      properties:
+        object_id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum: [achievement, scholar, institution, contribution]
+        label:
+          type: string
+          minLength: 1
+          maxLength: 500
+        version:
+          type: integer
+          minimum: 0
+          description: 比对时保存的版本；尚未生成正式版本时为 0。署名取所属成果版本。
+        year:
+          type: [integer, 'null']
+          minimum: 1800
+        identifiers:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              type: {type: string, minLength: 1, maxLength: 100}
+              value: {type: string, minLength: 1, maxLength: 500}
+            required: [type, value]
+        authors:
+          type: array
+          items: {type: string, minLength: 1, maxLength: 200}
+        affiliations:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              institution_id: {type: string, format: uuid}
+              start: {type: [string, 'null'], format: date}
+              end: {type: [string, 'null'], format: date}
+            required: [institution_id, start, end]
+        source_name: {type: string, minLength: 1, maxLength: 200}
+        source_url: {type: string, format: uri, maxLength: 2000}
+        collected_at: {type: string, format: date-time}
+      required: [object_id, kind, label, version, identifiers, authors, affiliations]
     MatchDetail:
       type: object
       additionalProperties: false
@@ -9046,6 +9094,16 @@ components:
           type: string
           minLength: 1
           maxLength: 200
+        left_original:
+          $ref: '#/components/schemas/MatchOriginal'
+        right_original:
+          $ref: '#/components/schemas/MatchOriginal'
+        missing_left:
+          type: array
+          items: {type: string, minLength: 1, maxLength: 200}
+        missing_right:
+          type: array
+          items: {type: string, minLength: 1, maxLength: 200}
         evidence_summary:
           type: string
           minLength: 1
@@ -9090,6 +9148,10 @@ components:
       - candidate
       - left_label
       - right_label
+      - left_original
+      - right_original
+      - missing_left
+      - missing_right
       - evidence_summary
       - feature_scores
       - left_version

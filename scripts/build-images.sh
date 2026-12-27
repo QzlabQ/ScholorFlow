@@ -3,7 +3,9 @@
 set -eu
 cd "$(dirname "$0")/.."
 revision=$(git rev-parse HEAD)
-if ! git diff --quiet HEAD -- backend frontend deploy scripts/build-images.sh; then
+# 前端编译响应校验代码、后端打包检索映射时都要读取设计文件。
+set -- frontend backend deploy docs/构件设计/接口设计/openapi.yaml docs/构件设计/数据库设计/css
+if ! git diff --quiet "$revision" -- "$@" scripts/build-images.sh; then
     echo "Commit build inputs first." >&2
     exit 1
 fi
@@ -13,7 +15,7 @@ fi
 }
 work=$(mktemp -d)
 trap 'rm -r "$work"' EXIT
-git archive "$revision" frontend backend deploy docs/构件设计/数据库设计/css | tar -x -C "$work"
+git archive "$revision" -- "$@" | tar -x -C "$work"
 cd "$work"
 (cd frontend && npm ci --no-audit --no-fund && npm run build)
 # 在宿主机用 Wrapper 校验并解压 Maven ZIP。构建容器只挂载依赖缓存和 Wrapper 发行包。

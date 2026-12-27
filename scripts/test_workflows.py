@@ -60,6 +60,55 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("npm run api:check", scripts["check"])
         self.assertEqual(scripts["api:check"], scripts["api:generate"] + " --check")
 
+    def test_image_build_archives_and_checks_design_inputs(self):
+        # 在临时仓库实际运行归档步骤。只替换 Node 与 npm，在调用 Maven、Docker 前停止。
+        shell = shutil.which("sh")
+        if not shell and os.name == "nt":
+            shell = Path(shutil.which("git")).resolve().parents[1] / "bin/sh.exe"
+        script = "scripts/build-images.sh"
+        schema = "docs/构件设计/接口设计/openapi.yaml"
+        mapping = "docs/构件设计/数据库设计/css/achievement.json"
+        engines = json.loads((ROOT / "frontend/package.json").read_text(encoding="utf-8"))["engines"]
+        probe = f"""
+            node() {{ echo v{engines['node']}; }}
+            npm() {{
+                case "$1" in
+                    -v) echo {engines['npm']} ;;
+                    ci) return 0 ;;
+                    run) cat ../{schema} ../{mapping} && exit 42 ;;
+                esac
+            }}
+            . "$0"
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            (project / "scripts").mkdir()
+            shutil.copyfile(ROOT / script, project / script)
+            for path in (schema, mapping, "frontend/package.json", "backend/pom.xml", "deploy/Dockerfile"):
+                (project / path).parent.mkdir(parents=True, exist_ok=True)
+                (project / path).write_text(path, encoding="utf-8")
+            for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "build inputs"]):
+                subprocess.run(
+                    ["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid", *args],
+                    cwd=project, check=True, capture_output=True, timeout=15,
+                )
+
+            def build():
+                return subprocess.run(
+                    [shell, "-c", probe, script], cwd=project, capture_output=True, timeout=30,
+                )
+
+            result = build()
+            self.assertEqual(result.returncode, 42, result.stderr)
+            self.assertEqual(result.stdout, (schema + mapping).encode("utf-8"))
+            for path in (schema, mapping):
+                with self.subTest(dirty=path):
+                    (project / path).write_text("changed", encoding="utf-8")
+                    dirty = build()
+                    self.assertNotEqual(dirty.returncode, 0)
+                    self.assertIn(b"Commit build inputs first.", dirty.stderr)
+                    (project / path).write_text(path, encoding="utf-8")
+
     def test_ci_checks_backend_and_publishes_merged_coverage(self):
         import yaml
 

@@ -15,7 +15,6 @@ final class VersionedResultCache<K, V> {
     private final long ttlNanos;
     private final int maximumEntries;
     private final LongSupplier ticker;
-    private final Runnable afterInitialMiss;
     private final ConcurrentHashMap<CacheKey<K>, Entry<V>> entries = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<CacheKey<K>, CompletableFuture<V>> computations =
             new ConcurrentHashMap<>();
@@ -26,11 +25,6 @@ final class VersionedResultCache<K, V> {
     }
 
     VersionedResultCache(Duration ttl, int maximumEntries, LongSupplier ticker) {
-        this(ttl, maximumEntries, ticker, () -> {});
-    }
-
-    VersionedResultCache(
-            Duration ttl, int maximumEntries, LongSupplier ticker, Runnable afterInitialMiss) {
         Objects.requireNonNull(ttl, "ttl");
         if (ttl.isZero() || ttl.isNegative())
             throw new IllegalArgumentException("ttl must be positive");
@@ -39,7 +33,6 @@ final class VersionedResultCache<K, V> {
         this.ttlNanos = ttl.toNanos();
         this.maximumEntries = maximumEntries;
         this.ticker = Objects.requireNonNull(ticker, "ticker");
-        this.afterInitialMiss = Objects.requireNonNull(afterInitialMiss, "afterInitialMiss");
     }
 
     V get(long version, K query, Supplier<V> calculation) {
@@ -50,7 +43,6 @@ final class VersionedResultCache<K, V> {
         long now = ticker.getAsLong();
         if (cached != null && !cached.expiredAt(now)) return cached.value();
         if (cached != null) entries.remove(key, cached);
-        afterInitialMiss.run();
 
         CompletableFuture<V> created = new CompletableFuture<>();
         CompletableFuture<V> active = computations.putIfAbsent(key, created);

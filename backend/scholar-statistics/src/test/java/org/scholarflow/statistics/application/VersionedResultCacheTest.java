@@ -106,12 +106,12 @@ class VersionedResultCacheTest {
                 new VersionedResultCache<>(
                         Duration.ofMinutes(1),
                         4,
-                        System::nanoTime,
                         () -> {
                             if (misses.getAndIncrement() == 0) {
                                 firstMiss.countDown();
                                 await(releaseFirstMiss);
                             }
+                            return 0L;
                         });
 
         try (ExecutorService executor = Executors.newFixedThreadPool(2)) {

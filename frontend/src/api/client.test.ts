@@ -250,6 +250,32 @@ it('登录错误与过期分开处理，迟到的 401 不能注销新账号', as
   await expect(api.prepare('delete', '/sessions', {}).send()).rejects.toThrow('登录已失效')
 })
 
+it.each(['缺少认证头', '请求编号不符'])(
+  '401 响应%s时不清除当前会话或中断其他操作',
+  async (cause) => {
+    const onSessionExpired = vi.fn()
+    const { transport } = stub(async (_, init) => reply(init, profile))
+    const api = createApiClient({ fetch: transport, onSessionExpired })
+    const prepared = api.prepare('patch', me, { body: edit })
+    transport.mockImplementationOnce(async (_, init) =>
+      reply(
+        init,
+        { code: 'UNAUTHENTICATED', message: '请登录' },
+        401,
+        cause === '缺少认证头'
+          ? {}
+          : {
+              'WWW-Authenticate': 'Session realm="ScholarFlow"',
+              'X-Request-Id': crypto.randomUUID(),
+            },
+      ),
+    )
+    await expect(api.get(me)).rejects.toMatchObject({ status: 401, code: 'INVALID_RESPONSE' })
+    expect(onSessionExpired).not.toHaveBeenCalled()
+    await expect(prepared.send()).resolves.toMatchObject({ data: profile })
+  },
+)
+
 it('换账号后不能复用已完成的提交结果', async () => {
   let account = 'a'
   const { transport } = stub(async (_, init) => reply(init, profile))

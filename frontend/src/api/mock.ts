@@ -1,3 +1,4 @@
+import { isProfileEdit } from 'virtual:api-responses'
 import type { components } from './generated/schema'
 
 export type MockScenario = 'success' | 'expired' | 'conflict' | 'unavailable'
@@ -14,24 +15,6 @@ function respond(status: number, body: Payload): Response {
   })
   if (status === 401) headers.set('WWW-Authenticate', 'Session realm="ScholarFlow"')
   return Response.json(body, { status, headers })
-}
-
-function isProfileEdit(value: unknown): value is Schema['EditProfile'] {
-  if (!value || typeof value !== 'object' || !('expected_version' in value)) return false
-  const version = value.expected_version
-  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) return false
-  const fields = Object.entries(value).filter(([key]) => key !== 'expected_version')
-  return (
-    fields.length > 0 &&
-    fields.every(([key, field]) => {
-      if (field !== null && (typeof field !== 'string' || !field.trim())) return false
-      if (key === 'display_name') return field === null || field.length <= 80
-      if (key === 'institution_name') return field === null || field.length <= 200
-      if (key === 'email')
-        return field === null || (field.length <= 254 && /^[^\s@]+@[^\s@]+$/.test(field))
-      return false
-    })
-  )
 }
 
 /** 仅供开发和测试注入。每个实例独立保存资料，未模拟的请求不会转发到网络。 */

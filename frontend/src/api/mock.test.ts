@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { createApiClient } from './client'
 import { createMockFetch } from './mock'
 
 const me = '/api/v1/accounts/me'
@@ -88,6 +89,28 @@ it('按版本保存并重新读取个人资料，省略的字段保留，传入 
   expect(result).not.toHaveProperty('account.institution_name')
   expect(await (await createMockFetch('success')(me)).json()).toMatchObject({
     account: { version: 1 },
+  })
+})
+
+it.each(['a@a..b', 'user@-'])('模拟资料拒绝非法邮箱 %s 并保留原有资料', async (email) => {
+  const mock = createMockFetch('success')
+  const api = createApiClient({ fetch: mock })
+  const patch = await profileEditor(mock)
+  const original = await api.get('/accounts/me')
+  expect((await patch({ expected_version: 1, email })).status).toBe(400)
+  const current = await api.get('/accounts/me')
+  expect(current.data.account).toEqual(original.data.account)
+})
+
+it('模拟资料按 Unicode 码点校验显示名的 80 字符上限', async () => {
+  const mock = createMockFetch('success')
+  const patch = await profileEditor(mock)
+  const name = '𠮷'.repeat(80)
+  expect((await patch({ expected_version: 1, display_name: name + '甲' })).status).toBe(400)
+  expect((await patch({ expected_version: 1, display_name: name })).status).toBe(200)
+  const api = createApiClient({ fetch: mock })
+  await expect(api.get('/accounts/me')).resolves.toMatchObject({
+    data: { account: { display_name: name, version: 2 } },
   })
 })
 

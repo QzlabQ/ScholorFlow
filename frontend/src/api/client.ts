@@ -119,7 +119,7 @@ export function createApiClient({
       signal?.throwIfAborted()
       if (error instanceof DOMException && error.name === 'AbortError') throw error
       if (error instanceof ApiError) {
-        if (error.status === 401 && !login) {
+        if (error.status === 401 && error.code === 'UNAUTHENTICATED' && !login) {
           reset()
           onSessionExpired?.()
         } else if (error.status === 403) {

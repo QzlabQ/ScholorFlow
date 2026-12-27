@@ -87,10 +87,12 @@ function compileResponses(document: OpenAPI3) {
     }
   }
   const problem = compile({ $ref: 'openapi.yaml#/components/schemas/Problem' })
+  const profileEdit = compile({ $ref: 'openapi.yaml#/components/schemas/EditProfile' })
   const headers = Array.from(headerRules, ([key, rule]) => JSON.stringify(key) + ': ' + rule)
   return [
     ...code,
     'export const isProblem = ' + problem,
+    'export const isProfileEdit = ' + profileEdit,
     'export const responseHeaders = {' + headers.join(',') + '}',
     'export const successResponses = {' + entries.join(',') + '}',
   ].join('\n')

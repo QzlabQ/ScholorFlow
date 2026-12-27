@@ -8,4 +8,7 @@ declare module 'virtual:api-responses' {
   export function isProblem(
     value: unknown,
   ): value is import('./generated/schema').components['schemas']['Problem']
+  export function isProfileEdit(
+    value: unknown,
+  ): value is import('./generated/schema').components['schemas']['EditProfile']
 }

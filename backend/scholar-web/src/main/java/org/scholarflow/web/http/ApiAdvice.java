@@ -112,9 +112,18 @@ final class ApiAdvice implements ResponseBodyAdvice<Object> {
                             new ApiFailure(NOT_FOUND, "成果不存在");
                     case org.scholarflow.processing.api.WorkReviews.Conflict ignored ->
                             new ApiFailure(CONFLICT, "成果版本或审核条件已变化，请重新核对");
+                    case org.scholarflow.processing.api.MatchDecisions.Missing ignored ->
+                            new ApiFailure(NOT_FOUND, "候选或合并记录不存在");
+                    case org.scholarflow.processing.api.MatchDecisions.Conflict conflict ->
+                            new ApiFailure(CONFLICT, conflict.getMessage());
+                    case org.scholarflow.processing.api.MatchDecisions.InvalidInput invalid ->
+                            new ApiFailure(INVALID_INPUT, invalid.getMessage());
                     case org.scholarflow.web.application.ReviewDecisions.EvidenceUnavailable
                                     ignored ->
                             new ApiFailure(SERVICE_UNAVAILABLE, "无法保存审核依据，请稍后重试");
+                    case org.scholarflow.web.application.CandidateDecisions.EvidenceUnavailable
+                                    ignored ->
+                            new ApiFailure(SERVICE_UNAVAILABLE, "无法读写合并证据，请稍后重试");
                     case RestClientException ignored ->
                             new ApiFailure(
                                     SERVICE_UNAVAILABLE,

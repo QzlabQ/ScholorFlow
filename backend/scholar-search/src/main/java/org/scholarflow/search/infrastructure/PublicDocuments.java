@@ -167,6 +167,11 @@ final class PublicDocuments {
                 UNION SELECT 'patent_publication',publication_no FROM patent_document WHERE patent_id=:id
                 UNION SELECT 'project_approval',approval_no FROM research_project WHERE achievement_id=:id
                 UNION SELECT 'award',award_no FROM award WHERE achievement_id=:id
+            ), checked_codes AS (
+                -- 统一全角字符后检查联系方式。长数字仅按对应专利编号格式放行。
+                SELECT identifier_type,code,
+                    normalize(code,NFKC) !~ '@|[0-9]([^[:alnum:]]*[0-9]){6}' AS contact_free
+                FROM codes
             )
             SELECT jsonb_strip_nulls(jsonb_build_object(
                 'achievement_id',w.id,'type',w.type,'title',w.title,'title_normalized',a.title_normalized,
@@ -174,14 +179,16 @@ final class PublicDocuments {
                 'visibility','public','review_status','reviewed',
                 'source_name',d.source_name,'source_url',r.source_url,'collected_at',r.collected_at,
                 'quality_flags',ARRAY(SELECT flag FROM unnest(a.quality_flags) flag WHERE flag ~ '^[A-Z][A-Z0-9_]{0,63}$'),
-                'identifiers',ARRAY(SELECT code FROM codes
+                'identifiers',ARRAY(SELECT code FROM checked_codes
                     WHERE btrim(code)<>'' AND CASE identifier_type
                         WHEN 'doi' THEN code ~ '^10[.][0-9]{4,9}/[^[:space:]]+$'
                             AND code !~* '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}'
-                        WHEN 'patent_application' THEN code !~* '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}'
-                        WHEN 'patent_publication' THEN code !~* '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}'
-                        WHEN 'project_approval' THEN code !~* '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}'
-                        WHEN 'award' THEN code !~* '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}'
+                        WHEN 'patent_application' THEN
+                            code ~* '^(CN|ZL)?(19|20)[0-9]{10}([.][0-9X])?$' OR contact_free
+                        WHEN 'patent_publication' THEN
+                            code ~* '^(CN)?[1-9][0-9]{8}([A-Z][0-9]?)?$' OR contact_free
+                        WHEN 'project_approval' THEN contact_free
+                        WHEN 'award' THEN contact_free
                         ELSE false
                     END ORDER BY code),
                 'authors',ARRAY(SELECT raw_name FROM authors ORDER BY position_no NULLS LAST,id),

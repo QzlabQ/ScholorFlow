@@ -109,6 +109,17 @@ class PublicSearchIT {
     }
 
     UUID paper(String title) throws Exception {
+        return work(
+                "paper",
+                title,
+                (id, source) ->
+                        jdbc.sql("INSERT INTO paper(achievement_id,doi) VALUES (?,?)")
+                                .params(id, "10.1234/" + id)
+                                .update());
+    }
+
+    private UUID work(String type, String title, java.util.function.BiConsumer<UUID, UUID> details)
+            throws Exception {
         UUID source = source();
         return tx.execute(
                 status -> {
@@ -117,8 +128,9 @@ class PublicSearchIT {
                             insert(
                                     """
  INSERT INTO achievement(type,title,title_normalized,primary_source_id,year,review_status,visibility)
- VALUES ('paper',?,lower(?),?,2024,'reviewed','public') RETURNING id
+ VALUES (?, ?,lower(?),?,2024,'reviewed','public') RETURNING id
  """,
+                                    type,
                                     title,
                                     title,
                                     source);
@@ -126,11 +138,63 @@ class PublicSearchIT {
                                     "INSERT INTO achievement_source(achievement_id,record_id) VALUES (?,?)")
                             .params(id, source)
                             .update();
-                    jdbc.sql("INSERT INTO paper(achievement_id,doi) VALUES (?,?)")
-                            .params(id, "10.1234/" + id)
-                            .update();
+                    details.accept(id, source);
                     return id;
                 });
+    }
+
+    @Test
+    void filtersContactNumbersButKeepsPatentIdentifiers() throws Exception {
+        UUID award =
+                work(
+                        "award",
+                        "获奖",
+                        (id, source) ->
+                                jdbc.sql(
+                                                "INSERT INTO award(achievement_id,issuer,award_year,award_no) VALUES (?,'学会',2024,'010-12345678')")
+                                        .param(id)
+                                        .update());
+        UUID project =
+                work(
+                        "project",
+                        "项目",
+                        (id, source) ->
+                                jdbc.sql(
+                                                "INSERT INTO research_project(achievement_id,funder,approval_no) VALUES (?,'基金','13800138000')")
+                                        .param(id)
+                                        .update());
+        UUID patent =
+                work(
+                        "patent",
+                        "专利",
+                        (id, source) -> {
+                            jdbc.sql(
+                                            "INSERT INTO patent(achievement_id,country_code,application_no) VALUES (?,'CN','202410123456.7')")
+                                    .param(id)
+                                    .update();
+                            jdbc.sql(
+                                            "INSERT INTO patent_document(patent_id,kind_code,publication_no,record_id) VALUES (?,'A','118123456',?),(?,'B','０１０－１２３４５６７８',?)")
+                                    .params(id, source, id, source)
+                                    .update();
+                        });
+        UUID invalid =
+                work(
+                        "patent",
+                        "另一专利",
+                        (id, source) ->
+                                jdbc.sql(
+                                                "INSERT INTO patent(achievement_id,country_code,application_no) VALUES (?,'CN','13800138001')")
+                                        .param(id)
+                                        .update());
+        ids = List.of(award, project, patent, invalid);
+        var page = fetch("", 200);
+        assertThat(page.path("total").asInt()).isEqualTo(4);
+        assertThat(page.toString())
+                .doesNotContain("010-12345678", "13800138000", "０１０－１２３４５６７８", "13800138001");
+        assertThat(page.at("/items/2/identifiers").toString())
+                .isEqualTo("[\"118123456\",\"202410123456.7\"]");
+        assertThat(fetch("q=13800138000", 200).path("total").asInt()).isZero();
+        assertThat(fetch("q=118123456", 200).path("total").asInt()).isOne();
     }
 
     void withdraw(UUID id) {

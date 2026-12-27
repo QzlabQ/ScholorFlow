@@ -1,13 +1,17 @@
 import { Link, Route, Routes } from 'react-router'
 import { ApiPreview } from './ApiPreview'
-import { ExamplePage } from './ExamplePage'
+import { PublicDetailPage } from './PublicDetailPage'
+import { PublicSearchPage } from './PublicSearchPage'
 import { workspacePages } from './workspacePages'
 import { WorkspacePreview } from './WorkspacePreview'
 
 export function AppRoutes() {
   return (
     <Routes>
-      <Route path="/" element={<ExamplePage />} />
+      <Route path="/" element={<PublicSearchPage />} />
+      <Route path="/achievements/:id" element={<PublicDetailPage kind="achievement" />} />
+      <Route path="/scholars/:id" element={<PublicDetailPage kind="scholar" />} />
+      <Route path="/institutions/:id" element={<PublicDetailPage kind="institution" />} />
       {import.meta.env.DEV && import.meta.env.VITE_API_MOCK && (
         <Route path="/dev/api" element={<ApiPreview />} />
       )}

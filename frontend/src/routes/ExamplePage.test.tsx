@@ -1,38 +1,89 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
-import { afterEach, expect, it } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter, useLocation } from 'react-router'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { createMockFetch } from '@/api/mock'
 import { AppRoutes } from './AppRoutes'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+beforeEach(() => vi.stubGlobal('fetch', createMockFetch('success')))
+
+function CurrentLocation() {
+  const location = useLocation()
+  return <output data-testid="current-location">{location.pathname + location.search}</output>
+}
 
 function openPage(path = '/') {
   render(
     <MemoryRouter initialEntries={[path]}>
-      <AppRoutes />
+      <>
+        <AppRoutes />
+        <CurrentLocation />
+      </>
     </MemoryRouter>,
   )
 }
 
-it('按作者检索后可以继续筛选成果类型', () => {
+it('支持关键词检索、对象切换、分面筛选和条件变化回第一页', async () => {
   openPage()
-  expect(screen.getAllByRole('article')).toHaveLength(4)
-  fireEvent.change(screen.getByRole('searchbox'), { target: { value: ' 陈之远 ' } })
+  await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(3))
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '知识图谱' } })
   fireEvent.click(screen.getByRole('button', { name: '检索' }))
-  expect(screen.getAllByRole('article')).toHaveLength(2)
-  fireEvent.click(screen.getByRole('button', { name: /专利/ }))
-  expect(screen.getAllByRole('article')).toHaveLength(1)
-  expect(screen.getByRole('article').textContent).toContain('文献关联')
-  fireEvent.click(screen.getByRole('button', { name: /全部类型/ }))
-  expect(screen.getAllByRole('article')).toHaveLength(2)
+  await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(1))
+  fireEvent.click(screen.getByRole('tab', { name: '学者' }))
+  await waitFor(() => expect(screen.getByText(/没有匹配项/)).toBeTruthy())
+  expect(screen.getByTestId('current-location').textContent).toContain('page=1')
+  expect(screen.getByTestId('current-location').textContent).toContain(
+    'snapshot_token=00000000-0000-4000-8000-000000000099',
+  )
 })
 
-it('从地址恢复题名和类型，结果为空时可以清除条件', () => {
-  openPage('/?q=图谱&kind=专著')
+it('提示并可重试服务故障，保留检索条件', async () => {
+  vi.stubGlobal('fetch', createMockFetch('unavailable'))
+  openPage('/?q=图谱')
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('请求编号'))
+  fireEvent.click(screen.getByRole('button', { name: '重试' }))
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('请求编号'))
   expect(screen.getByDisplayValue('图谱')).toBeTruthy()
-  expect(screen.getByText(/没有符合条件的成果/)).toBeTruthy()
-  fireEvent.click(screen.getByRole('link', { name: '清除条件' }))
-  expect(screen.getAllByRole('article')).toHaveLength(4)
-  expect(screen.getByDisplayValue('')).toBeTruthy()
+})
+
+it('年份范围无效时不发送检索，并允许更正后查询', async () => {
+  openPage('/?year_from=2026&year_to=2020')
+  expect(screen.getByRole('alert').textContent).toContain('起始年不晚于结束年')
+  fireEvent.change(screen.getByLabelText('结束年'), { target: { value: '2026' } })
+  fireEvent.click(screen.getByRole('button', { name: '应用年份' }))
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(1))
+})
+
+it('异步提示可以替换关键词并提交新查询', async () => {
+  openPage()
+  await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(3))
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '知识' } })
+  await waitFor(() => expect(screen.getByRole('option', { name: /知识图谱/ })).toBeTruthy())
+  fireEvent.click(screen.getByRole('option', { name: /知识图谱/ }))
+  expect((screen.getByRole('searchbox') as HTMLInputElement).value).toContain('知识图谱')
+  fireEvent.click(screen.getByRole('button', { name: '检索' }))
+  await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(1))
+})
+
+it('机构和作者关联筛选只返回匹配的公开成果', async () => {
+  openPage('/?author_id=00000000-0000-4000-8000-000000000011')
+  await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(2))
+  expect(screen.getByText(/面向学术文献/)).toBeTruthy()
+  expect(screen.getByText(/开放学术数据/)).toBeTruthy()
+})
+
+it('从地址恢复条件，旧凭据失效时提示重新检索并保留条件', async () => {
+  openPage('/?q=图谱&page=2&page_size=1&snapshot_token=00000000-0000-4000-8000-000000000001')
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('过期'))
+  expect(screen.getByDisplayValue('图谱')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '重新检索' }))
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  expect(screen.getByDisplayValue('图谱')).toBeTruthy()
 })
 
 it('从未知地址可以返回检索页', () => {

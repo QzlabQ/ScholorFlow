@@ -42,6 +42,22 @@ public class JdbcWorkWriter implements WorkWriter {
                 || row.status() != ProcessingResult.Status.ACCEPTED) {
             throw new IllegalArgumentException("Expected an accepted collection row");
         }
+        return persist(request, row).orElseThrow();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean holdRevision(RequestContext request, ProcessingResult row) {
+        if (!(request.operator().orElse(null) instanceof Operator.SystemActor)
+                || row.status() != ProcessingResult.Status.DUPLICATE) {
+            throw new IllegalArgumentException("Expected a duplicate collection row");
+        }
+        return persist(request, row)
+                .filter(saved -> saved.status() == Status.REVISION_PENDING)
+                .isPresent();
+    }
+
+    private Optional<Saved> persist(RequestContext request, ProcessingResult row) {
         NormalizedRecord record = row.normalizedRecord();
         UUID batch = row.location().batchId();
         var context =
@@ -49,9 +65,10 @@ public class JdbcWorkWriter implements WorkWriter {
                         request, "collection", record.recordId(), batch, row.ruleVersion());
         var input = MatchInput.from(row);
         var previous = existing(row, input);
-        if (previous.isPresent() && previous.get().status() == Status.DUPLICATE) {
-            return previous.get();
-        }
+        // 无稳定编号时，清洗也可能按题名、年份和作者判重，此时不能据此修订或新建成果。
+        if (previous.isEmpty() && row.status() == ProcessingResult.Status.DUPLICATE)
+            return Optional.empty();
+        if (previous.isPresent() && previous.get().status() == Status.DUPLICATE) return previous;
         int inserted =
                 jdbc.sql(
                                 "UPDATE source_record SET match_input=?::jsonb WHERE id=? AND match_input IS NULL")
@@ -64,7 +81,7 @@ public class JdbcWorkWriter implements WorkWriter {
                     context,
                     new AuditTrail.Action(
                             "achievement", saved.achievementId(), "revision_pending"));
-            return saved;
+            return previous;
         }
 
         audit.prepareAchievement(context);
@@ -104,7 +121,7 @@ public class JdbcWorkWriter implements WorkWriter {
         var work = new Work(id, record.withVersion(1), Optional.empty());
         matcher.findWorks(work, pool.works(work, number))
                 .forEach(result -> candidate(batch, result));
-        return new Saved(id, 1, Status.CREATED);
+        return Optional.of(new Saved(id, 1, Status.CREATED));
     }
 
     private record Source(UUID id, boolean processed) {}

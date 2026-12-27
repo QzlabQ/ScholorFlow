@@ -17,9 +17,9 @@ public class IndexConfiguration {
         return new Writer(new SearchConnection(env), new PublicDocuments(jdbc));
     }
 
-    private record Writer(SearchConnection connection, PublicDocuments documents)
-            implements SearchWriter {
+    record Writer(SearchConnection connection, PublicDocuments documents) implements SearchWriter {
         private static final String PATH = "/{alias}/_doc/{id}";
+        private static final String VERSION = "version_type=external_gte&version={version}";
 
         private static void requireOutsideTransaction() {
             if (TransactionSynchronizationManager.isActualTransactionActive()) {
@@ -32,28 +32,42 @@ public class IndexConfiguration {
             requireOutsideTransaction();
             var data = documents.load(kind, id);
             if (data.isEmpty()) return false;
+            put(kind, id, data.get(), null);
+            return true;
+        }
+
+        void put(IndexKind kind, UUID id, String document, Long version) {
+            String path = PATH + "?require_alias=true";
+            if (version != null) path += "&" + VERSION;
             var body =
                     SearchConnection.send(
                             connection
                                     .client()
                                     .put()
-                                    .uri(PATH + "?require_alias=true", kind.alias(), id)
+                                    .uri(path, kind.alias(), id, version)
                                     .contentType(MediaType.APPLICATION_JSON)
-                                    .body(data.get()));
+                                    .body(document));
             String result = body.path("result").asString("");
             if (!id.toString().equals(body.path("_id").asString(""))
+                    || (version != null && body.path("_version").asLong(-1) != version)
                     || !("created".equals(result) || "updated".equals(result)))
                 throw SearchConnection.unavailable();
-            return true;
         }
 
         @Override
         public void remove(IndexKind kind, UUID id) {
             requireOutsideTransaction();
+            remove(kind, id, null);
+        }
+
+        void remove(IndexKind kind, UUID id, Long version) {
+            String path = version == null ? PATH : PATH + "?" + VERSION;
             var body =
                     SearchConnection.send(
-                            connection.client().delete().uri(PATH, kind.alias(), id), true);
+                            connection.client().delete().uri(path, kind.alias(), id, version),
+                            true);
             if (!id.toString().equals(body.path("_id").asString(""))
+                    || (version != null && body.path("_version").asLong(-1) != version)
                     || !java.util.Set.of("deleted", "not_found")
                             .contains(body.path("result").asString("")))
                 throw SearchConnection.unavailable();

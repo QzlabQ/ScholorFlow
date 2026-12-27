@@ -5,7 +5,9 @@ import static org.assertj.core.api.Assertions.*;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.*;
 
+import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -15,6 +17,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.*;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import org.scholarflow.collection.api.BatchCommits;
@@ -26,13 +29,18 @@ import org.scholarflow.common.api.*;
 import org.scholarflow.common.testing.RoleDatabase;
 import org.scholarflow.processing.api.*;
 import org.scholarflow.processing.api.ProcessingResult.Status;
+import org.scholarflow.search.api.IndexSync;
+import org.scholarflow.search.infrastructure.IndexSyncConfiguration;
 import org.scholarflow.worker.WorkerApplication;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.ObjectMapper;
 
 /** COL-09，使用受限的采集账号、独立网站连接和本地来源桶。 */
 @Timeout(90)
@@ -417,6 +425,37 @@ class BatchCommitsIT {
                 });
     }
 
+    // 只让第二次 CSS 写入失败，记录每次收到的正式成果编号。
+    private static HttpServer indexServer(List<String> writes) throws IOException {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var json = new ObjectMapper();
+        server.createContext(
+                "/sf-achievement/_doc/",
+                exchange -> {
+                    try (exchange) {
+                        var doc = json.readTree(exchange.getRequestBody());
+                        String id = doc.path("achievement_id").asString();
+                        writes.add(id);
+                        if (writes.size() == 2) {
+                            exchange.sendResponseHeaders(503, -1);
+                            return;
+                        }
+                        byte[] body =
+                                """
+                                {"_id":"%s","_version":%d,"result":"created",
+                                 "_shards":{"total":1,"successful":1,"failed":0}}
+                                """
+                                        .formatted(id, doc.path("record_version").asLong())
+                                        .getBytes(UTF_8);
+                        exchange.getResponseHeaders().set("Content-Type", "application/json");
+                        exchange.sendResponseHeaders(201, body.length);
+                        exchange.getResponseBody().write(body);
+                    }
+                });
+        server.start();
+        return server;
+    }
+
     @Test
     void t11IndexFailureDoesNotRewindTwoCommittedPages() throws Exception {
         var reads = mock(ObjectStorage.class, org.mockito.AdditionalAnswers.delegatesTo(storage));
@@ -444,32 +483,40 @@ class BatchCommitsIT {
         verify(reads, times(2)).open(ref);
         verify(reads).open(other);
         assertThat(count("index_task")).isEqualTo(2);
+        var writes = new CopyOnWriteArrayList<String>();
+        var server = indexServer(writes);
+        try (var clients = new AnnotationConfigApplicationContext()) {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort();
+            clients.setEnvironment(
+                    new MockEnvironment().withProperty("scholarflow.search.url", url));
+            clients.getBeanFactory().registerSingleton("dataSource", app.getBean(DataSource.class));
+            clients.register(IndexSyncConfiguration.class);
+            clients.refresh();
+            var sync = clients.getBean(IndexSync.class);
+            assertThat(sync.processNext()).isEqualTo(IndexSync.Result.DONE);
+            assertThat(sync.processNext()).isEqualTo(IndexSync.Result.FAILED);
+            assertThat(
+                            db.sql("SELECT processed_count FROM task_progress WHERE sync_pending=1")
+                                    .query(Integer.class)
+                                    .single())
+                    .isEqualTo(180);
+            assertThat(leases.complete(lease)).isFalse();
+            assertThat(checkpoint()).isEqualTo("end");
+
+            assertThat(db.sql("UPDATE index_task SET ready_at=now() WHERE state='failed'").update())
+                    .isOne();
+            assertThat(sync.processNext()).isEqualTo(IndexSync.Result.DONE);
+            assertThat(sync.processNext()).isEqualTo(IndexSync.Result.IDLE);
+        } finally {
+            server.stop(0);
+        }
+        assertThat(writes).hasSize(3);
+        assertThat(writes.getLast()).isEqualTo(writes.get(1)).isNotEqualTo(writes.getFirst());
         assertThat(
-                        db.sql(
-                                        """
-                UPDATE index_task SET state='done',attempts=1 WHERE update_id IN (
-                    SELECT u.id FROM update_record u JOIN processing_batch b ON b.id=u.batch_id
-                    WHERE b.batch_no=1)
-                """)
-                                .update())
-                .isOne();
-        assertThat(
-                        db.sql(
-                                        "UPDATE index_task SET state='failed',attempts=1,last_error='fixture' WHERE state='pending'")
-                                .update())
-                .isOne();
-        assertThat(
-                        db.sql("SELECT processed_count FROM task_progress WHERE sync_pending=1")
+                        db.sql("SELECT processed_count FROM task_progress WHERE sync_pending=0")
                                 .query(Integer.class)
                                 .single())
                 .isEqualTo(180);
-        assertThat(leases.complete(lease)).isFalse();
-        assertThat(checkpoint()).isEqualTo("end");
-        assertThat(
-                        db.sql(
-                                        "UPDATE index_task SET state='done',attempts=2,last_error=NULL WHERE state='failed'")
-                                .update())
-                .isOne();
         assertThat(leases.complete(lease)).isTrue();
         assertThat(count("processing_entry")).isEqualTo(180);
         assertThat(count("achievement")).isEqualTo(2);

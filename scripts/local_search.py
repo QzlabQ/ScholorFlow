@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -83,8 +84,13 @@ class LocalSearch:
                 raise SearchError(f"Unable to read mapping for {kind}") from error
             targets = {index: data["aliases"][alias] for index, data in aliases.items()
                        if alias in data["aliases"]}
-            if alias in existing or (targets and targets != {name: {}}):
+            # 重建后沿用已切换的物理索引。仍有旧版本时不能按名称猜测当前版本。
+            if alias in existing or len(targets) > 1:
                 raise SearchError(f"Unexpected alias configuration for {alias}")
+            if targets:
+                name, options = next(iter(targets.items()))
+                if options != {} or name not in existing or not re.fullmatch(rf"{alias}-v[1-9][0-9]*", name):
+                    raise SearchError(f"Unexpected alias configuration for {alias}")
             if not targets and any(k != name and k.startswith(alias + "-v") for k in existing):
                 raise SearchError(f"Manual review required for {alias}: check index versions")
             if name not in existing:

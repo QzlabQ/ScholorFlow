@@ -2,6 +2,7 @@ package org.scholarflow.statistics.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -12,6 +13,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import org.scholarflow.statistics.api.StatisticsQuery;
 import org.scholarflow.statistics.api.StatisticsQuery.AchievementType;
@@ -35,6 +37,37 @@ class PublicStatisticsServiceTest {
     private static final UUID S3 = id("3003");
     private static final Instant UPDATED_AT = Instant.parse("2026-11-15T00:00:00Z");
     private static final Instant CALCULATED_AT = Instant.parse("2026-11-15T00:00:30Z");
+
+    @Test
+    void doesNotServeCachedStatisticsWhenPublicVersionCannotBeVerified() {
+        AtomicBoolean unavailable = new AtomicBoolean();
+        StatisticsSnapshot snapshot = snapshot(false);
+        StatisticsRepository repository =
+                new StatisticsRepository() {
+                    @Override
+                    public long currentPublicVersion() {
+                        if (unavailable.get())
+                            throw new IllegalStateException("database unavailable");
+                        return snapshot.dataVersion();
+                    }
+
+                    @Override
+                    public StatisticsSnapshot load(StatisticsQuery query) {
+                        return snapshot;
+                    }
+                };
+        PublicStatisticsService service =
+                new PublicStatisticsService(repository, Clock.fixed(CALCULATED_AT, ZoneOffset.UTC));
+        StatisticsQuery query =
+                StatisticsQuery.of(Metric.ACHIEVEMENT_COUNT, List.of(Dimension.TYPE));
+
+        assertThat(service.statistics(query).sampleCount()).isEqualTo(4);
+        unavailable.set(true);
+
+        assertThatThrownBy(() -> service.statistics(query))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("database unavailable");
+    }
 
     @Test
     void deduplicatesWorksAndDistinguishesKnownZeroFromUnknownCoverage() {
@@ -296,7 +329,18 @@ class PublicStatisticsServiceTest {
     }
 
     private static PublicStatisticsService service(StatisticsSnapshot snapshot) {
-        StatisticsRepository repository = query -> snapshot;
+        StatisticsRepository repository =
+                new StatisticsRepository() {
+                    @Override
+                    public long currentPublicVersion() {
+                        return snapshot.dataVersion();
+                    }
+
+                    @Override
+                    public StatisticsSnapshot load(StatisticsQuery query) {
+                        return snapshot;
+                    }
+                };
         return new PublicStatisticsService(repository, Clock.fixed(CALCULATED_AT, ZoneOffset.UTC));
     }
 

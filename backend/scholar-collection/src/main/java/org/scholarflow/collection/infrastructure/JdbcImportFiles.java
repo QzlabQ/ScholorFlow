@@ -14,6 +14,8 @@ import org.scholarflow.common.api.ObjectReference.Area;
 import org.scholarflow.common.api.ObjectStorage;
 import org.scholarflow.common.api.RequestContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /** 保存上传原件并登记其来源、上传人和文件版本。调用方负责事务和上传权限。 */
 public final class JdbcImportFiles implements ImportFiles {
@@ -53,6 +55,24 @@ public final class JdbcImportFiles implements ImportFiles {
         if (reference.area() != Area.SOURCE || !reference.key().equals(key)) {
             throw new IOException("Invalid source storage reference");
         }
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            storage.delete(reference);
+            throw new IllegalStateException("Import requires an active transaction");
+        }
+        TransactionSynchronizationManager.registerSynchronization(
+                new TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        if (status != STATUS_COMMITTED) {
+                            try {
+                                storage.delete(reference);
+                            } catch (IOException ignored) {
+                                // A failed cleanup must not replace the original transaction
+                                // failure.
+                            }
+                        }
+                    }
+                });
         jdbc.sql(
                         "INSERT INTO source_import(id, source_id, uploader_id, raw_ref, size_bytes, file_kind) VALUES (?, ?, ?, ?, ?, ?)")
                 .params(importId, sourceId, uploaderId, reference.key(), sizeBytes, kind)

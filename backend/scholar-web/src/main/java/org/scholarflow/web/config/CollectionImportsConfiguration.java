@@ -1,7 +1,9 @@
 package org.scholarflow.web.config;
 
 import org.scholarflow.collection.api.ImportFiles;
+import org.scholarflow.collection.api.OriginalRecords;
 import org.scholarflow.collection.infrastructure.JdbcImportFiles;
+import org.scholarflow.collection.infrastructure.JdbcOriginalRecords;
 import org.scholarflow.common.api.AuditTrail;
 import org.scholarflow.common.api.ObjectStorage;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -15,5 +17,10 @@ class CollectionImportsConfiguration {
     ImportFiles importFiles(
             JdbcClient jdbc, @Qualifier("sourceStorage") ObjectStorage storage, AuditTrail audit) {
         return new JdbcImportFiles(jdbc, storage, audit);
+    }
+
+    @Bean
+    OriginalRecords originalRecords(JdbcClient jdbc) {
+        return new JdbcOriginalRecords(jdbc);
     }
 }

@@ -41,6 +41,28 @@ class ImportFileRulesTest {
                 .isInstanceOf(SourceException.class)
                 .extracting("kind")
                 .isEqualTo(Kind.INVALID_INPUT);
+        for (String invalid :
+                java.util.List.of("{bad json}\n", "[]\n", "{\"id\":1}\n\n{\"id\":2}")) {
+            assertThatThrownBy(
+                            () ->
+                                    ImportFileRules.validate(
+                                            "works.jsonl",
+                                            invalid.getBytes(StandardCharsets.UTF_8)))
+                    .isInstanceOf(SourceException.class)
+                    .extracting("kind")
+                    .isEqualTo(Kind.INVALID_INPUT);
+        }
+        for (String invalid :
+                java.util.List.of(
+                        "id,title\n1,\"unclosed", "id,title\n1,x,y", "id,title\n1,\"x\"extra")) {
+            assertThatThrownBy(
+                            () ->
+                                    ImportFileRules.validate(
+                                            "works.csv", invalid.getBytes(StandardCharsets.UTF_8)))
+                    .isInstanceOf(SourceException.class)
+                    .extracting("kind")
+                    .isEqualTo(Kind.INVALID_INPUT);
+        }
     }
 
     @Test

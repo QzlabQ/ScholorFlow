@@ -32,7 +32,9 @@ final class PublicDocuments {
                 .param("id", Objects.requireNonNull(id))
                 .query(
                         (row, n) -> {
-                            checkSource(row.getString("source_url"));
+                            if (!isPublicSource(row.getString("source_url"))) {
+                                throw new IllegalStateException("公开出处地址无效或含敏感信息");
+                            }
                             return publicText(row.getString("document"));
                         })
                 .optional();
@@ -54,7 +56,7 @@ final class PublicDocuments {
     }
 
     // 只处理展示文字，DOI、ORCID 等结构化标识和对象编号保持原值。
-    private static String display(String text, String fallback) {
+    static String display(String text, String fallback) {
         String normalized = Normalizer.normalize(text, Normalizer.Form.NFKC);
         if (!containsContact(normalized)) return text;
         String cleaned = EMAIL.matcher(normalized).replaceAll("").strip();
@@ -97,9 +99,9 @@ final class PublicDocuments {
                             + DOI
                             + ")");
 
-    private static void checkSource(String url) {
+    static boolean isPublicSource(String url) {
         try {
-            if (url.length() <= 2048 && BIBLIOGRAPHIC_URL.matcher(url).matches()) return;
+            if (url.length() <= 2048 && BIBLIOGRAPHIC_URL.matcher(url).matches()) return true;
             URI uri = URI.create(url);
             if (url.length() <= 2048
                     && ("https".equals(uri.getScheme()) || "http".equals(uri.getScheme()))
@@ -109,11 +111,11 @@ final class PublicDocuments {
                     && PUBLIC_PATH.matcher(uri.getPath()).matches()
                     && !containsContact(uri.getPath())
                     && (uri.getRawQuery() == null
-                            || PUBLIC_QUERY.matcher(uri.getQuery()).matches())) return;
+                            || PUBLIC_QUERY.matcher(uri.getQuery()).matches())) return true;
         } catch (IllegalArgumentException ignored) {
             // URI 异常中含原始地址。
         }
-        throw new IllegalStateException("公开出处地址无效或含敏感信息");
+        return false;
     }
 
     // 署名单位参与文本匹配，只有已确认的成果归属进入机构筛选，不能用当前任职单位代替。

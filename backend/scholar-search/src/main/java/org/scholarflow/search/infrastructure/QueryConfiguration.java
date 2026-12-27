@@ -1,7 +1,9 @@
 package org.scholarflow.search.infrastructure;
 
 import org.scholarflow.search.api.IndexKind;
+import org.scholarflow.search.api.SearchCandidates;
 import org.scholarflow.search.api.SearchReader;
+import org.scholarflow.search.api.SearchRequest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
@@ -17,6 +19,11 @@ public class QueryConfiguration {
     }
 
     private record Reader(SearchConnection connection) implements SearchReader {
+        @Override
+        public SearchCandidates candidates(SearchRequest request) {
+            return new CandidateSearch(connection).find(request);
+        }
+
         @Override
         public boolean available() {
             try {

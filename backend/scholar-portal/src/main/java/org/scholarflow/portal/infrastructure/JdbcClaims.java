@@ -194,7 +194,9 @@ class JdbcClaims implements Claims {
                         FROM claim_attachment a
                         JOIN claim_application c ON c.id=a.application_id
                         WHERE a.application_id=:application AND a.id=:attachment
-                          AND (c.applicant_id=:actor OR (:reviewer AND EXISTS (
+                          AND (c.applicant_id=:actor OR (:reviewer
+                            AND c.state IN ('submitted','verifying','reviewing','approved','rejected')
+                            AND EXISTS (
                             SELECT FROM submission_attachment sa
                             WHERE sa.application_id=a.application_id
                               AND sa.attachment_id=a.id)))

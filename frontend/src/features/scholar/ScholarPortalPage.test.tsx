@@ -35,7 +35,8 @@ it('访客看到公开分类、两位作者各自门户及申请入口；切换�
   const guest = createMockFetch('expired')
   const requests = vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith('/sessions/current')) return guest(url, init)
-    if (url.endsWith(`/portals/${portalId}`))
+    if (url.endsWith(`/portals/${portalId}`)) {
+      await new Promise((resolve) => setTimeout(resolve, 30))
       return reply(init, {
         portal_id: portalId,
         claimed: false,
@@ -58,6 +59,7 @@ it('访客看到公开分类、两位作者各自门户及申请入口；切换�
           quality_flags: [],
         },
       })
+    }
     if (url.includes('/achievements'))
       return reply(init, {
         portal_id: portalId,

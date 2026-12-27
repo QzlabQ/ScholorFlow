@@ -15,6 +15,7 @@ import {
 } from './portal'
 
 const api = createAppClient()
+const identityApi = createAppClient()
 const pageSize = 20
 
 function message(error: unknown) {
@@ -25,12 +26,12 @@ function message(error: unknown) {
 
 async function viewer(portalId: string, signal: AbortSignal) {
   try {
-    const { data: session } = await api.get('/sessions/current', { signal })
+    const { data: session } = await identityApi.get('/sessions/current', { signal })
     if (!(Date.parse(session.expires_at) > Date.now())) throw new Error('会话已到期')
     let claim: Claim | undefined
     let page = 1
     for (;;) {
-      const { data } = await api.get('/claims', {
+      const { data } = await identityApi.get('/claims', {
         query: { applicant_only: true, page, page_size: 100 },
         signal,
       })
@@ -41,7 +42,10 @@ async function viewer(portalId: string, signal: AbortSignal) {
     let owner = false
     if (session.account.managed_portal_id === portalId) {
       try {
-        await api.get('/portals/{portal_id}/settings', { path: { portal_id: portalId }, signal })
+        await identityApi.get('/portals/{portal_id}/settings', {
+          path: { portal_id: portalId },
+          signal,
+        })
         owner = true
       } catch (error) {
         if (!(error instanceof ApiError && (error.status === 403 || error.status === 404)))

@@ -11,6 +11,8 @@ import java.util.*;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.scholarflow.search.api.*;
 import org.scholarflow.search.infrastructure.CandidateRanking.Ranked;
 import org.springframework.mock.env.MockEnvironment;
@@ -91,12 +93,12 @@ class CandidateSearchTest {
         assertThat(new CandidateQuery(request("林")).body().toString()).contains("authors.chars^2");
     }
 
-    @Test
-    void t07RejectsIncompleteSnapshotsAndReleasesTheLatestScroll() throws Exception {
+    private final ConcurrentLinkedQueue<String> requests = new ConcurrentLinkedQueue<>();
+    private final AtomicReference<String> reply = new AtomicReference<>();
+    private final AtomicReference<String> nextPage = new AtomicReference<>();
+
+    private HttpServer startServer() throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        var requests = new ConcurrentLinkedQueue<String>();
-        var reply = new AtomicReference<String>();
-        var nextPage = new AtomicReference<String>();
         server.createContext(
                 "/",
                 exchange -> {
@@ -121,15 +123,59 @@ class CandidateSearchTest {
                     }
                 });
         server.start();
+        return server;
+    }
+
+    private SearchReader reader(HttpServer server) {
+        return new QueryConfiguration()
+                .searchReader(
+                        new MockEnvironment()
+                                .withProperty(
+                                        "scholarflow.search.url",
+                                        "http://127.0.0.1:" + server.getAddress().getPort()));
+    }
+
+    private String page(String scroll, UUID id, int failed) {
+        return """
+                {"_scroll_id":"%s","timed_out":false,"_shards":{"successful":1,"failed":%d},
+                 "hits":{"total":{"value":2,"relation":"eq"},"hits":[
+                    {"_index":"works-v1","_score":1,"_id":"%s","_source":{"achievement_id":"%s",
+                     "title_normalized":"test","quality_flags":[],"record_version":1}}]}}
+                """
+                .formatted(scroll, failed, id, id);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void t07RejectsFailedShardsEvenWhenHttpAndHitCountsLookComplete(int failedPage)
+            throws Exception {
+        var server = startServer();
         try {
-            var client =
-                    new QueryConfiguration()
-                            .searchReader(
-                                    new MockEnvironment()
-                                            .withProperty(
-                                                    "scholarflow.search.url",
-                                                    "http://127.0.0.1:"
-                                                            + server.getAddress().getPort()));
+            var client = reader(server);
+            reply.set(page("first", A, 0));
+            nextPage.set(page("second", B, 0));
+            assertThat(client.candidates(request("test")).hits()).hasSize(2);
+            requests.clear();
+            if (failedPage == 1) reply.set(page("first", A, 1));
+            else nextPage.set(page("second", B, 1));
+            assertThatThrownBy(() -> client.candidates(request("private query")))
+                    .isInstanceOf(RestClientException.class)
+                    .hasMessage("检索服务暂不可用")
+                    .hasNoCause();
+            assertThat(requests).hasSize(failedPage + 1);
+            assertThat(requests.stream().toList().getLast())
+                    .startsWith("DELETE /_search/scroll")
+                    .contains(failedPage == 1 ? "first" : "second");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void t07RejectsIncompleteSnapshotsAndReleasesTheLatestScroll() throws Exception {
+        var server = startServer();
+        try {
+            var client = reader(server);
             String zero =
                     """
                     {"_scroll_id":"fixture","timed_out":false,"_shards":{"successful":1,"failed":0},
@@ -140,6 +186,9 @@ class CandidateSearchTest {
             for (String invalid :
                     List.of(
                             zero.replace("false", "true"),
+                            zero.replace("\"failed\":0", "\"failed\":0.5"),
+                            zero.replace("\"failed\":0", "\"failed\":null"),
+                            zero.replace("\"successful\":1", "\"successful\":0"),
                             zero.replace("eq", "gte"),
                             zero.replace("\"value\":0", "\"value\":1"),
                             zero.replace("[]", "[{}]"))) {
@@ -155,15 +204,7 @@ class CandidateSearchTest {
                         .contains("fixture");
             }
             requests.clear();
-            String first =
-                    """
-                    {"_scroll_id":"first","timed_out":false,"_shards":{"successful":1,"failed":0},
-                     "hits":{"total":{"value":2,"relation":"eq"},"hits":[
-                        {"_index":"works-v1","_score":1,"_id":"%s","_source":{"achievement_id":"%s",
-                         "title_normalized":"test","quality_flags":[],"record_version":1}}]}}
-                    """
-                            .formatted(A, A);
-            reply.set(first);
+            reply.set(page("first", A, 0));
             nextPage.set(zero.replace("fixture", "second").replace("\"value\":0", "\"value\":2"));
             assertThatThrownBy(() -> client.candidates(request("test")))
                     .isInstanceOf(RestClientException.class);

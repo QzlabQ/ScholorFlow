@@ -31,7 +31,7 @@ final class CandidateSearch {
         String scroll = null;
         try {
             var response =
-                    SearchConnection.send(
+                    SearchConnection.readScrollPage(
                             connection
                                     .client()
                                     .post()
@@ -47,6 +47,8 @@ final class CandidateSearch {
             while (true) {
                 String next = response.path("_scroll_id").asString("");
                 if (!next.isBlank()) scroll = next;
+                // 即使 HTTP 200 且命中总数吻合，失败分片仍可能导致候选缺失。
+                SearchConnection.requireSuccessfulShards(response);
                 var hits = response.at("/hits/hits");
                 var number = response.at("/hits/total/value");
                 if (response.path("timed_out").asBoolean(true)
@@ -63,7 +65,7 @@ final class CandidateSearch {
                 if (count == total) return results.sorted();
                 if (next.isBlank() || hits.isEmpty()) throw unavailable();
                 response =
-                        SearchConnection.send(
+                        SearchConnection.readScrollPage(
                                 connection
                                         .client()
                                         .post()

@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.scholarflow.common.api.ApplicationError.Code;
+import org.scholarflow.common.api.ObjectReference;
 
 /** 身份由网站从会话中取得，审核权限在查询时核对。 */
 public interface Claims {
@@ -83,6 +84,14 @@ public interface Claims {
         }
     }
 
+    record Attachment(
+            UUID id, UUID applicationId, String mediaType, int sizeBytes, ObjectReference ref) {
+        @Override
+        public String toString() {
+            return "Attachment[redacted]";
+        }
+    }
+
     final class Failure extends RuntimeException {
         private final Code code;
 
@@ -108,4 +117,16 @@ public interface Claims {
     Receipt newClaim(Actor actor, UUID portalId, Draft initial);
 
     Receipt saveDraft(Actor actor, UUID applicationId, long expectedDraftVersion, Draft draft);
+
+    Attachment addAttachment(
+            Actor actor,
+            UUID applicationId,
+            UUID attachmentId,
+            String mediaType,
+            int sizeBytes,
+            ObjectReference reference);
+
+    long lockAttachmentUpload(Actor actor, UUID applicationId);
+
+    Attachment readableAttachment(Actor actor, UUID applicationId, UUID attachmentId);
 }

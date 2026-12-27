@@ -22,7 +22,7 @@ public class CorrectionService {
             String reason,
             String evidenceUrl) {}
 
-    public record Submission(CorrectionStore.Receipt receipt, String receiptToken) {}
+    public record Submission(UUID receiptNo, String state, String receiptToken) {}
 
     public static class NotFound extends RuntimeException {}
 
@@ -56,7 +56,6 @@ public class CorrectionService {
                             return version.getAsLong();
                         },
                         requestKey -> {
-                            UUID correctionId = UUID.randomUUID();
                             UUID receiptNo = UUID.randomUUID();
                             String token = fingerprints.receiptToken(receiptNo);
                             UUID reporterId =
@@ -64,7 +63,7 @@ public class CorrectionService {
                                             ? account.accountId()
                                             : null;
                             corrections.submit(
-                                    correctionId,
+                                    UUID.randomUUID(),
                                     receiptNo,
                                     requestKey,
                                     reporterId,
@@ -75,11 +74,11 @@ public class CorrectionService {
                                     draft.reason(),
                                     draft.evidenceUrl(),
                                     fingerprints.receiptDigest(token));
-                            return new Result(201, correctionId);
+                            return new Result(201, receiptNo);
                         });
-        UUID correctionId = UUID.fromString(outcome.result().reference());
-        var receipt = corrections.receiptByCorrectionId(correctionId).orElseThrow(NotFound::new);
-        return new Submission(receipt, fingerprints.receiptToken(receipt.receiptNo()));
+        UUID receiptNo = UUID.fromString(outcome.result().reference());
+        // The original HTTP result is replayed even if the request has since moved forward.
+        return new Submission(receiptNo, "submitted", fingerprints.receiptToken(receiptNo));
     }
 
     public Optional<CorrectionStore.Receipt> receipt(UUID receiptNo, String token) {

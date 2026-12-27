@@ -135,6 +135,33 @@ class CorrectionsIT {
             assertThat(accepted.getHeader("Location")).isEqualTo("/api/v1/receipts/" + receiptNo);
 
             assertThat(
+                            performWrite(
+                                            guest,
+                                            UUID.randomUUID(),
+                                            report(
+                                                    "scholar",
+                                                    publicScholar,
+                                                    1,
+                                                    "metadata",
+                                                    "无效\u0000理由",
+                                                    "https://example.org/evidence"))
+                                    .getStatus())
+                    .isEqualTo(400);
+            assertThat(
+                            performWrite(
+                                            guest,
+                                            UUID.randomUUID(),
+                                            report(
+                                                    "scholar",
+                                                    publicScholar,
+                                                    1,
+                                                    "metadata",
+                                                    "合法理由",
+                                                    "HTTPS://example.org/evidence"))
+                                    .getStatus())
+                    .isEqualTo(400);
+
+            assertThat(
                             get("/api/v1/receipts/" + receiptNo, guest, "incorrect-private-token")
                                     .getStatus())
                     .isEqualTo(404);
@@ -146,6 +173,7 @@ class CorrectionsIT {
             var replay = performWrite(guest, guestKey, publicReport);
             assertThat(replay.getStatus()).isEqualTo(201);
             assertThat(readJson(replay).get("receipt_no").asString()).isEqualTo(receiptNo);
+            assertThat(readJson(replay).get("state").asString()).isEqualTo("submitted");
             assertThat(replay.getHeader("Receipt-Token")).isEqualTo(receiptToken);
             assertThat(
                             performWrite(

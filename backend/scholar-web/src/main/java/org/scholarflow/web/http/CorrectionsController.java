@@ -69,7 +69,9 @@ final class CorrectionsController {
         long expectedVersion = requirePositiveLong(body, "expected_version");
         String issueType = requireEnum(body, "issue_type", ISSUE_TYPES);
         String reason = requireString(body, "reason");
-        if (reason.isBlank() || reason.codePointCount(0, reason.length()) > 2000) {
+        if (reason.isBlank()
+                || reason.indexOf('\0') >= 0
+                || reason.codePointCount(0, reason.length()) > 2000) {
             throw invalid("reason 参数无效");
         }
         String evidenceUrl = requireEvidenceUrl(body);
@@ -99,11 +101,16 @@ final class CorrectionsController {
                                 issueType,
                                 reason,
                                 evidenceUrl));
-        String location = "/api/v1/receipts/" + submitted.receipt().receiptNo();
+        String location = "/api/v1/receipts/" + submitted.receiptNo();
         return ResponseEntity.status(201)
                 .header("Location", location)
                 .header("Receipt-Token", submitted.receiptToken())
-                .body(receiptBody(context.requestId(), submitted.receipt()));
+                .body(
+                        Map.of(
+                                "request_id", context.requestId(),
+                                "schema_version", "1.0",
+                                "receipt_no", submitted.receiptNo(),
+                                "state", submitted.state()));
     }
 
     @GetMapping("/api/v1/receipts/{receipt_no}")
@@ -262,6 +269,9 @@ final class CorrectionsController {
             throw invalid("evidence_url 参数无效");
         }
         try {
+            if (!value.startsWith("https://") && !value.startsWith("http://")) {
+                throw invalid("evidence_url 参数无效");
+            }
             URI uri = URI.create(value);
             if (uri.getHost() == null
                     || !("https".equalsIgnoreCase(uri.getScheme())

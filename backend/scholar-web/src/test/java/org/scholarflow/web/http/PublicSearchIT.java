@@ -430,6 +430,23 @@ class PublicSearchIT {
     }
 
     @Test
+    void patentDetailsFilterPhonesWithUnicodeDashesButKeepYearRanges() throws Exception {
+        UUID patent =
+                work(
+                        "patent",
+                        "专利研究 2019−2023",
+                        """
+                        INSERT INTO patent(achievement_id,country_code,application_no)
+                        VALUES (?,'CN','138–0013—8000')
+                        """);
+        var result = read("/achievements/" + patent, 200);
+        assertThat(result.at("/work/title").asString()).isEqualTo("专利研究 2019−2023");
+        assertThat(result.at("/work/identifiers").isEmpty()).isTrue();
+        assertThat(result.path("detail").has("application_no")).isFalse();
+        assertThat(result.toString()).doesNotContain("138–0013—8000");
+    }
+
+    @Test
     void workDetailMatchesTheDeclaredSubtype() throws Exception {
         UUID patent =
                 work(

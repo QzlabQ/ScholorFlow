@@ -44,10 +44,11 @@ final class PublicDocuments {
     private static final Pattern EMAIL =
             Pattern.compile("[\\p{L}\\p{N}._%+-]+@[\\p{L}\\p{N}.-]+[.]\\p{L}{2,}");
     private static final Pattern AT_SIGN = Pattern.compile("@");
-    private static final Pattern PHONE = Pattern.compile("[0-9](?:[\\s.()/_-]*[0-9]){6}");
+    private static final Pattern PHONE =
+            Pattern.compile("[0-9](?:[\\s.()/_\\p{Pd}\\x{2212}]*[0-9]){6}");
     private static final Pattern YEAR_RANGE =
             Pattern.compile(
-                    "(?<![0-9])(?:18|19|20|21)[0-9]{2}\\s*[-–—]\\s*(?:18|19|20|21)[0-9]{2}(?![0-9])");
+                    "(?<![0-9])(?:18|19|20|21)[0-9]{2}\\s*[\\p{Pd}\\x{2212}]\\s*(?:18|19|20|21)[0-9]{2}(?![0-9])");
 
     private static boolean containsContact(String normalized) {
         if (EMAIL.matcher(normalized).find() || AT_SIGN.matcher(normalized).find()) return true;

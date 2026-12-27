@@ -14,4 +14,8 @@ public enum IndexKind {
     public String alias() {
         return alias;
     }
+
+    public String idField() {
+        return name().toLowerCase(java.util.Locale.ROOT) + "_id";
+    }
 }

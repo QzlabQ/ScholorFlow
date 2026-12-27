@@ -24,6 +24,7 @@ import org.scholarflow.statistics.api.StatisticsResult.DimensionValue;
 import org.scholarflow.statistics.api.StatisticsResult.Group;
 import org.scholarflow.statistics.api.StatisticsService;
 import org.scholarflow.statistics.application.PublicStatisticsService;
+import org.scholarflow.statistics.application.StatisticsRepository;
 import org.scholarflow.statistics.domain.PublicWork;
 import org.scholarflow.statistics.domain.StatisticsSnapshot;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -122,17 +123,28 @@ class StatisticsControllerTest {
                         Optional.empty(),
                         Set.of(institution),
                         Set.of());
+        StatisticsSnapshot snapshot =
+                new StatisticsSnapshot(
+                        41,
+                        NOW,
+                        List.of(work),
+                        Map.of(),
+                        Map.of(institution, "校".repeat(201)),
+                        Map.of());
+        StatisticsRepository repository =
+                new StatisticsRepository() {
+                    @Override
+                    public long currentPublicVersion() {
+                        return snapshot.dataVersion();
+                    }
+
+                    @Override
+                    public StatisticsSnapshot load(StatisticsQuery query) {
+                        return snapshot;
+                    }
+                };
         StatisticsService service =
-                new PublicStatisticsService(
-                        query ->
-                                new StatisticsSnapshot(
-                                        41,
-                                        NOW,
-                                        List.of(work),
-                                        Map.of(),
-                                        Map.of(institution, "校".repeat(201)),
-                                        Map.of()),
-                        Clock.fixed(NOW, ZoneOffset.UTC));
+                new PublicStatisticsService(repository, Clock.fixed(NOW, ZoneOffset.UTC));
         StatisticsController controller = new StatisticsController(service);
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/statistics");
         request.addParameter("metric", "achievement_count");

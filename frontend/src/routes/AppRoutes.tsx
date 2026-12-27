@@ -7,11 +7,24 @@ import { workspacePages } from './workspacePages'
 import { WorkspacePreview } from './WorkspacePreview'
 
 const CorrectionsRoute = lazy(() => import('./CorrectionsRoute'))
+const ScholarPortalPage = lazy(() =>
+  import('@/features/scholar/ScholarPortalPage').then((module) => ({
+    default: module.ScholarPortalPage,
+  })),
+)
 
 export function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={<ExamplePage />} />
+      <Route
+        path="/scholars/:portalId"
+        element={
+          <Suspense fallback={<LoadingState label="正在加载学者门户" />}>
+            <ScholarPortalPage />
+          </Suspense>
+        }
+      />
       <Route
         path="/corrections"
         element={

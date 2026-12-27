@@ -17,8 +17,14 @@ import org.scholarflow.common.api.RequestContext;
 import org.scholarflow.portal.api.Claims;
 import org.scholarflow.portal.api.Claims.*;
 import org.scholarflow.web.application.ClaimWrites;
+import org.scholarflow.web.application.ProofFile;
+import org.springframework.core.io.InputStreamResource;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 @RestController
 @RequestMapping("/api/v1/claims")
@@ -64,6 +70,47 @@ final class ClaimController {
                 input.expectedVersion(),
                 input.expectedDraftVersion(),
                 new Draft(input.statement(), input.evidence().value()));
+    }
+
+    @PostMapping(
+            path = "/{applicationId}/attachments",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    ResponseEntity<ClaimWrites.UploadReceipt> uploadProof(
+            @PathVariable String applicationId,
+            @RequestPart("file") MultipartFile file,
+            @RequestHeader("Idempotency-Key") UUID key,
+            HttpServletRequest request) {
+        UUID id = id(applicationId);
+        var receipt = writes.uploadProof(call(request, key), id, ProofFile.read(file));
+        return ResponseEntity.created(
+                        URI.create(
+                                "/api/v1/claims/" + id + "/attachments/" + receipt.attachmentId()))
+                .body(receipt);
+    }
+
+    @GetMapping("/{applicationId}/attachments/{attachmentId}")
+    ResponseEntity<InputStreamResource> downloadProof(
+            @PathVariable String applicationId,
+            @PathVariable String attachmentId,
+            HttpServletRequest request) {
+        var download = writes.readProof(actor(request), id(applicationId), id(attachmentId));
+        String extension =
+                switch (download.mediaType()) {
+                    case "application/pdf" -> "pdf";
+                    case "image/jpeg" -> "jpg";
+                    case "image/png" -> "png";
+                    default -> throw new IllegalStateException("Unsupported stored proof type");
+                };
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(download.mediaType()))
+                .contentLength(download.sizeBytes())
+                .header(
+                        HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.attachment()
+                                .filename("claim-proof." + extension)
+                                .build()
+                                .toString())
+                .body(new InputStreamResource(download.content()));
     }
 
     @GetMapping

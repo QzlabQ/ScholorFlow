@@ -282,6 +282,14 @@ class AccountPersistenceTest {
 
         assertRevokedAfterIssue(account.id());
         assertThat(sessions.resolve(grant.token())).isEmpty();
+
+        jdbc.sql("UPDATE scholar.user_account SET enabled=true WHERE id=?")
+                .param(account.id())
+                .update();
+
+        assertThat(sessions.resolve(grant.token())).isEmpty();
+        var newGrant = sessions.login(name, "example-password", false);
+        assertThat(sessions.resolve(newGrant.token())).isPresent();
     }
 
     @Test

@@ -15,7 +15,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 MARKER = "<!-- deepseek-ai-review -->"
-MAX_DIFF_CHARS = 30000
+MAX_DIFF_CHARS = 16000
 MAX_FILE_LIST = 80
 EXCLUDED_PREFIXES = (
     "阶段成果/",
@@ -366,7 +366,7 @@ def main() -> int:
             f"改动文件:\n{file_summary}\n\n"
             f"Diff:\n<<<DIFF\n{filtered}\nDIFF>>>"
         )
-        timeout_s = int(os.environ.get("DEEPSEEK_TIMEOUT", "120").strip() or "120")
+        timeout_s = int(os.environ.get("DEEPSEEK_TIMEOUT", "240").strip() or "240")
         review = deepseek_chat(
             prompt,
             api_key=api_key,

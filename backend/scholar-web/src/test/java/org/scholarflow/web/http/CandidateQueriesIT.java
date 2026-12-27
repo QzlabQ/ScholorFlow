@@ -167,6 +167,8 @@ class CandidateQueriesIT {
                 .isEqualTo("0000-0002-1825-0097");
         assertThat(detail.at("/right_original/identifiers/0/value").asString())
                 .isEqualTo("0000-0001-5109-3700");
+        assertThat(detail.at("/left_original/affiliations/0/start").asString())
+                .isEqualTo("2020-01-01");
         assertThat(detail.at("/left_original/version").asLong()).isEqualTo(1);
         assertThat(detail.path("left_version").asLong()).isEqualTo(2);
         assertThat(detail.at("/missing_left/0").asString()).isEqualTo("COAUTHOR");

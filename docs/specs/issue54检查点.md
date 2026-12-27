@@ -16,3 +16,7 @@
 检查点一运行记录（2026-12-27）：`python docs/构件设计/接口设计/check.py`、`python scripts/check_design.py`、`npm run api:check` 均通过。真实数据库权限与版本测试须在检查点二实现后运行。
 
 检查点二运行记录（2026-12-27）：Docker Desktop 29.10.2 中启动隔离 PostgreSQL 16.16；`CandidateQueriesIT` 通过，覆盖未登录 401、无权限 403、审核人和管理员查询、非法参数 400、缺失候选 404、按决定筛选及分页、同名异人 ORCID 冲突、快照版本与当前版本分别读取、旧候选缺少快照时返回 503。`CandidateProjectionTest` 通过，核对实际匹配结果快照中的作者、成果、任职、来源与私有字段排除。测试使用本机 JDK 24 编译为 Java 21，并跳过 JDK 21 版本强制检查；正式 JDK 21 环境仍待检查点三复核。
+
+检查点三运行记录（2026-12-27）：分支已更新至当时的 `origin/main`。在纯英文路径的临时副本上，使用 JDK 24、隔离 PostgreSQL 16 和本地依赖仓库运行 `mvn -pl :scholar-web -am verify`，相关后端模块通过；回到更新后的分支，`CandidateProjectionTest` 与 `CandidateQueriesIT` 再次通过。`npm ci` 后运行 `npm run check`，前端 103 项测试、类型检查、代码规范检查和生产构建通过。`python scripts/check_design.py`、`python docs/构件设计/接口设计/check.py` 与 `python docs/构件设计/数据处理与查询/check_examples.py` 通过。
+
+同一临时副本运行全后端 `mvn verify` 时，未修改的 `scholar-worker` 中 `SourceHttpClientTest.keepsRateLimitHeadersWhenResponseBodyBreaks` 失败：预期 `RATE_LIMITED`，实得 `NETWORK`；其余模块报告未见失败。该问题与本次候选查询改动分开记录。由于本机未找到 JDK 21，本地 Maven 检查跳过了 JDK 版本强制规则；正式 Temurin 21 验证以 PR 检查为准。检查点三的人工决定仍待记录。

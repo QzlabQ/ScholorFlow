@@ -310,13 +310,19 @@ public final class JdbcTaskLeases implements TaskLeases, SourceRequests {
                                     == 1;
                         }
                         case COMPLETE -> {
-                            jdbc.sql(
-                                            """
+                            int completed =
+                                    jdbc.sql(
+                                                    """
                             UPDATE collection_task SET state='success',finished_at=clock_timestamp(),
                                    lease_id=NULL,lease_until=NULL WHERE id=?
+                                AND NOT EXISTS (
+                                  SELECT FROM processing_batch b JOIN update_record u ON u.batch_id=b.id
+                                  JOIN index_task i ON i.update_id=u.id
+                                  WHERE b.task_id=collection_task.id AND i.state NOT IN ('done','obsolete'))
                             """)
-                                    .param(lease.taskId())
-                                    .update();
+                                            .param(lease.taskId())
+                                            .update();
+                            if (completed == 0) return false;
                             audit(task, "complete", "collection_synced");
                         }
                     }

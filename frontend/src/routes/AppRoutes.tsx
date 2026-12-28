@@ -1,12 +1,28 @@
+import { lazy, Suspense } from 'react'
 import { Link, Route, Routes } from 'react-router'
+import { LoadingState } from '@/components/ui'
+import { ApiPreview } from './ApiPreview'
 import { ExamplePage } from './ExamplePage'
 import { workspacePages } from './workspacePages'
 import { WorkspacePreview } from './WorkspacePreview'
+
+const CorrectionsRoute = lazy(() => import('./CorrectionsRoute'))
 
 export function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={<ExamplePage />} />
+      <Route
+        path="/corrections"
+        element={
+          <Suspense fallback={<LoadingState label="正在加载纠错与申诉" />}>
+            <CorrectionsRoute />
+          </Suspense>
+        }
+      />
+      {import.meta.env.DEV && import.meta.env.VITE_API_MOCK && (
+        <Route path="/dev/api" element={<ApiPreview />} />
+      )}
       {workspacePages.map((page) => (
         <Route
           key={page.to}

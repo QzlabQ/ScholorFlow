@@ -38,7 +38,10 @@ export function CorrectionCase({ id, back, ...access }: Access & { id: string; b
           item={detail.data}
           busy={busy || detail.isFetching || !!detail.error}
           setBusy={setBusy}
-          reload={() => void detail.refetch()}
+          reload={async () => {
+            const result = await detail.refetch()
+            return result.error ? undefined : result.data
+          }}
         />
       ) : (
         !detail.error && <LoadingState label="正在读取原始申请" />
@@ -53,7 +56,12 @@ function CaseContent({
   setBusy,
   reload,
   ...access
-}: Access & { item: Detail; busy: boolean; setBusy: (b: boolean) => void; reload: () => void }) {
+}: Access & {
+  item: Detail
+  busy: boolean
+  setBusy: (b: boolean) => void
+  reload: () => Promise<Detail | undefined>
+}) {
   const record = useQuery({
     queryKey: ['correction-target', item.correction_id, item.state],
     gcTime: 0,
@@ -139,6 +147,11 @@ function CaseContent({
         blocked={busy || record.isFetching || !!record.error || !!changed}
         setBusy={setBusy}
         reload={reload}
+        checkTarget={async () => {
+          const result = await record.refetch()
+          if (result.error) throw result.error
+          return result.data?.version
+        }}
       />
     </>
   )

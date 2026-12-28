@@ -91,11 +91,23 @@ function open(scenario = 'normal') {
       const body = JSON.parse(String(init.body))
       writes.push(body)
       keys.push(new Headers(init.headers).get('Idempotency-Key'))
-      if (scenario === 'retry' && writes.length === 1) throw new TypeError()
+      if (writes.length === 1) {
+        if (scenario === 'committed') detail.state = body.decision
+        if (scenario === 'changed') detail.expected_version++
+        if (scenario === 'server-error') {
+          detail.state = body.decision
+          return reply({ code: 'INTERNAL_ERROR', message: '服务异常' }, 500)
+        }
+        if (['retry', 'committed', 'changed', 'offline'].includes(scenario)) throw new TypeError()
+      }
       if (scenario === 'conflict')
         return reply({ code: 'CONFLICT', message: '版本冲突', current_version: 5 }, 409)
       if (url.endsWith('/revisions')) return reply(revision, 201)
       detail.state = body.decision
+    }
+    if (init?.method === 'GET') {
+      queries.push(url)
+      if (scenario === 'offline' && writes.length) throw new TypeError()
     }
     return reply({ ...detail, evidence_url: evidence, reason: '原始申请说明' })
   })
@@ -194,6 +206,45 @@ it('网络中断后使用原键重试', async () => {
   submit('驳回')
   fireEvent.click(await screen.findByText('重试原请求'))
   await screen.findByText('原始申请 · 已驳回')
+  expect(keys[0]).toBeTruthy()
+  expect(keys).toEqual([keys[0], keys[0]])
+})
+
+it.each(['committed', 'server-error'])(
+  '决定生效但响应丢失时展示实际决定并停止重试 %s',
+  async (scenario) => {
+    const { writes } = await select(scenario)
+    fill('办理意见', reason)
+    submit('驳回')
+    await screen.findByText('原始申请 · 已驳回')
+    expect(screen.queryByText('重试原请求')).toBeNull()
+    expect(writes).toHaveLength(1)
+  },
+)
+it('断网无法核对时禁止再次写入', async () => {
+  const { writes } = await select('offline')
+  fill('办理意见', reason)
+  submit('驳回')
+  await screen.findByText('再次核对办理结果')
+  expect(screen.queryByText('重试原请求')).toBeNull()
+  expect(writes).toHaveLength(1)
+})
+it('办理版本变化后不允许重放旧决定', async () => {
+  const { writes } = await select('changed')
+  fill('办理意见', reason)
+  submit('驳回')
+  await screen.findByText(/提交时版本 5/)
+  expect(screen.queryByText('重试原请求')).toBeNull()
+  expect(writes).toHaveLength(1)
+})
+it('草案响应丢失后重新核对申请，明确提示并仅沿用原键恢复草案', async () => {
+  const { keys, queries } = await select('retry')
+  edit()
+  submit('保存修订草案')
+  await screen.findByText(/无法直接确认草案是否已保存/)
+  expect(queries.filter((url) => url.endsWith(id))).toHaveLength(2)
+  fireEvent.click(await screen.findByText('重试原请求'))
+  await screen.findByText('已存草案 · 版本 4')
   expect(keys[0]).toBeTruthy()
   expect(keys).toEqual([keys[0], keys[0]])
 })

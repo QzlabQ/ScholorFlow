@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ApiError } from '@/api/client'
 import { Button, Card, Input, ConfirmDialog } from '@/components/ui'
@@ -17,22 +17,34 @@ import {
 
 const actions = { processing: '受理', accepted: '采纳', rejected: '驳回', draft: '保存修订草案' }
 type Action = keyof typeof actions
+type Pending = {
+  action: Action
+  send: () => Promise<void>
+  state: Detail['state']
+  version: number
+  checked: boolean
+}
 type Props = Access & {
   item: Detail
   blocked: boolean
   setBusy: (b: boolean) => void
-  reload: () => void
+  reload: () => Promise<Detail | undefined>
+  checkTarget: () => Promise<number | undefined>
 }
 
-export function ReviewForm({ api, verify, item, blocked, setBusy, reload }: Props) {
+export function ReviewForm({ api, verify, item, blocked, setBusy, reload, checkTarget }: Props) {
   const [reason, setReason] = useState('')
   const [changes, edit] = useState<Change[]>([])
   const [ref, setRef] = useState('')
   const [lookup, setLookup] = useState('')
   const [error, setError] = useState('')
   const [confirm, ask] = useState<Action>()
-  const [retry, setRetry] = useState<Action>()
-  const pending = useRef<(() => Promise<void>) | null>(null)
+  const [checking, setChecking] = useState(false)
+  const [uncertain, setRetry] = useState<Pending>()
+  const retry =
+    uncertain?.state === item.state && uncertain.version === item.expected_version
+      ? uncertain
+      : undefined
   const id = item.correction_id
   const path = { correction_id: id }
   const version = item.expected_version
@@ -82,23 +94,57 @@ export function ReviewForm({ api, verify, item, blocked, setBusy, reload }: Prop
       const { data } = await request.send()
       if (data.correction_id !== id || data.state !== action) throw new Error('回执不符')
       setReason('')
-      reload()
+      await reload()
+    }
+  }
+  async function reconcile(attempt: Pending) {
+    setBusy(true)
+    setChecking(true)
+    setRetry({ ...attempt, checked: false })
+    setError('正在核对上次办理结果。')
+    try {
+      const latest = await reload()
+      if (!latest) throw new Error('无法读取申请')
+      if (latest.state !== attempt.state || latest.expected_version !== attempt.version) {
+        setRetry(undefined)
+        setError('申请状态或版本已变化，已显示最新记录，原请求不会重发。')
+        return
+      }
+      const current = await checkTarget()
+      if (current !== undefined && current !== attempt.version) {
+        setRetry(undefined)
+        setError('正式资料已变化，请复核，原请求不会重发。')
+        return
+      }
+      setRetry({ ...attempt, checked: true })
+      setError(
+        attempt.action === 'draft'
+          ? '未收到修订编号，无法直接确认草案是否已保存。请使用原请求键重试以取回回执，避免另建草案。'
+          : '申请状态与版本未变，可以使用原请求键重试。',
+      )
+    } catch {
+      setError('上次结果尚未确认，请恢复连接后再次核对。')
+    } finally {
+      setChecking(false)
+      setBusy(false)
     }
   }
   async function submit(action: Action) {
     ask(undefined)
     setBusy(true)
     setError('')
+    let attempt = retry
     try {
       if (!(await verify())) throw new Error('身份变化')
-      pending.current ??= prepare(action)
-      await pending.current()
-      pending.current = null
+      attempt ??= { action, send: prepare(action), state: item.state, version, checked: false }
+      await attempt.send()
       setRetry(undefined)
     } catch (e) {
-      const transient = e instanceof ApiError && (e.status === 0 || e.status >= 500)
-      if (!transient) pending.current = null
-      setRetry(transient ? action : undefined)
+      if (attempt && e instanceof ApiError && (e.status === 0 || e.status >= 500)) {
+        await reconcile(attempt)
+        return
+      }
+      setRetry(undefined)
       const conflict = e instanceof ApiError && e.status === 409
       setError(
         errorText(e) +
@@ -296,8 +342,11 @@ export function ReviewForm({ api, verify, item, blocked, setBusy, reload }: Prop
           {error}
         </p>
       )}
-      {retry && (
-        <Button disabled={blocked} onClick={() => void submit(retry)}>
+      {retry && !retry.checked && !checking && (
+        <Button onClick={() => void reconcile(retry)}>再次核对办理结果</Button>
+      )}
+      {retry?.checked && (
+        <Button disabled={blocked} onClick={() => void submit(retry.action)}>
           重试原请求
         </Button>
       )}

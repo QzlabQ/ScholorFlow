@@ -3,7 +3,7 @@
  * Do not make direct changes to the file.
  */
 
-// 接口定义文件摘要 (SHA-256) 0ac97f1569ca0967ed20f21e1f52efc46e265f48b7b857b5842161b456f896e0
+// 接口定义文件摘要 (SHA-256) 5d97fee4281cac770909c64b8196730a3be1180dcc87aa83e9093fe638f4e60c
 
 export interface paths {
   '/sessions': {

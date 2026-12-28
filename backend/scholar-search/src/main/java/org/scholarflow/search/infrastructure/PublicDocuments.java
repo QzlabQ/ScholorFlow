@@ -71,15 +71,20 @@ final class PublicDocuments {
     private static final Pattern EMAIL =
             Pattern.compile("[\\p{L}\\p{N}._%+-]+@[\\p{L}\\p{N}.-]+[.]\\p{L}{2,}");
     private static final Pattern AT_SIGN = Pattern.compile("@");
-    private static final Pattern PHONE = Pattern.compile("[0-9](?:[\\s.()/_-]*[0-9]){6}");
+    private static final Pattern PHONE =
+            Pattern.compile("\\p{Nd}(?:[\\s.()/_·\\p{Pd}\\x{2212}]*\\p{Nd}){6,}+");
     private static final Pattern YEAR_RANGE =
             Pattern.compile(
-                    "(?<![0-9])(?:18|19|20|21)[0-9]{2}\\s*[-–—]\\s*(?:18|19|20|21)[0-9]{2}(?![0-9])");
+                    "(?:18|19|20|21)[0-9]{2}\\s*[\\p{Pd}\\x{2212}]\\s*(?:18|19|20|21)[0-9]{2}");
 
     private static boolean containsContact(String normalized) {
         if (EMAIL.matcher(normalized).find() || AT_SIGN.matcher(normalized).find()) return true;
-        String withoutYearRanges = YEAR_RANGE.matcher(normalized).replaceAll("");
-        return PHONE.matcher(withoutYearRanges).find();
+        // 只豁免完整的年份区间，避免将电话号码的后八位误当作年份删去。
+        var numbers = PHONE.matcher(normalized);
+        while (numbers.find()) {
+            if (!YEAR_RANGE.matcher(numbers.group()).matches()) return true;
+        }
+        return false;
     }
 
     // 只处理展示文字，DOI、ORCID 等结构化标识和对象编号保持原值。
@@ -90,8 +95,42 @@ final class PublicDocuments {
         return cleaned.isEmpty() || containsContact(cleaned) ? fallback : cleaned;
     }
 
+    // 索引、结果页和详情共用编号规则。自由填写的编号中，标点分隔的电话也不能公开。
+    private static final Pattern CONTACT_NUMBER =
+            Pattern.compile("\\p{Nd}(?:[^\\p{L}\\p{N}]*\\p{Nd}){6}");
+    private static final Pattern APPLICATION =
+            Pattern.compile("(?i)(?:CN|ZL)?(?:19|20)[0-9]{10}(?:[.][0-9X])?");
+    private static final Pattern PUBLICATION =
+            Pattern.compile("(?i)(?:CN)?[1-9][0-9]{8}(?:[A-Z][0-9]?)?");
+
+    static String identifier(String kind, String value) {
+        if (value == null || value.isBlank() || value.codePointCount(0, value.length()) > 200)
+            return null;
+        String normalized = Normalizer.normalize(value, Normalizer.Form.NFKC);
+        if (normalized.contains("@")) return null;
+        // DOI 和 ORCID 的格式已由数据库约束。专利号沿用结果页的格式核验。
+        boolean contactFree = !CONTACT_NUMBER.matcher(normalized).find();
+        boolean allowed =
+                switch (kind) {
+                    case "doi", "scholar_orcid" -> true;
+                    case "patent_application" ->
+                            contactFree || APPLICATION.matcher(value).matches();
+                    case "patent_publication" ->
+                            contactFree || PUBLICATION.matcher(value).matches();
+                    case "project_approval", "award", "institution_authority_key" -> contactFree;
+                    default -> false;
+                };
+        return allowed ? value : null;
+    }
+
     private static ObjectNode publicText(String raw) {
         ObjectNode doc = (ObjectNode) JSON.readTree(raw);
+        var codes = doc.path("identifiers");
+        var identifiers = doc.putArray("identifiers");
+        for (var entry : codes) {
+            String code = identifier(entry.path("kind").asString(), entry.path("code").asString());
+            if (code != null) identifiers.add(code);
+        }
         for (String key : List.of("name", "source_name", "title", "title_normalized")) {
             if (doc.has(key)) doc.put(key, display(doc.path(key).asString(), "已隐藏"));
         }
@@ -127,8 +166,13 @@ final class PublicDocuments {
                             + ")");
 
     private static void checkSource(String url) {
+        if (!isPublicSource(url)) throw new IllegalStateException("公开出处地址无效或含敏感信息");
+    }
+
+    static boolean isPublicSource(String url) {
+        if (url == null) return false;
         try {
-            if (url.length() <= 2048 && BIBLIOGRAPHIC_URL.matcher(url).matches()) return;
+            if (url.length() <= 2048 && BIBLIOGRAPHIC_URL.matcher(url).matches()) return true;
             URI uri = URI.create(url);
             if (url.length() <= 2048
                     && ("https".equals(uri.getScheme()) || "http".equals(uri.getScheme()))
@@ -138,11 +182,11 @@ final class PublicDocuments {
                     && PUBLIC_PATH.matcher(uri.getPath()).matches()
                     && !containsContact(uri.getPath())
                     && (uri.getRawQuery() == null
-                            || PUBLIC_QUERY.matcher(uri.getQuery()).matches())) return;
+                            || PUBLIC_QUERY.matcher(uri.getQuery()).matches())) return true;
         } catch (IllegalArgumentException ignored) {
             // URI 异常中含原始地址。
         }
-        throw new IllegalStateException("公开出处地址无效或含敏感信息");
+        return false;
     }
 
     // 署名单位参与文本匹配，只有已确认的成果归属进入机构筛选，不能用当前任职单位代替。
@@ -167,11 +211,6 @@ final class PublicDocuments {
                 UNION SELECT 'patent_publication',publication_no FROM patent_document WHERE patent_id=:id
                 UNION SELECT 'project_approval',approval_no FROM research_project WHERE achievement_id=:id
                 UNION SELECT 'award',award_no FROM award WHERE achievement_id=:id
-            ), checked_codes AS (
-                -- 统一全角字符后检查联系方式。长数字仅按对应专利编号格式放行。
-                SELECT identifier_type,code,
-                    normalize(code,NFKC) !~ '@|[0-9]([^[:alnum:]]*[0-9]){6}' AS contact_free
-                FROM codes
             )
             SELECT jsonb_strip_nulls(jsonb_build_object(
                 'achievement_id',w.id,'type',w.type,'title',w.title,'title_normalized',a.title_normalized,
@@ -179,18 +218,8 @@ final class PublicDocuments {
                 'visibility','public','review_status','reviewed',
                 'source_name',d.source_name,'source_url',r.source_url,'collected_at',r.collected_at,
                 'quality_flags',ARRAY(SELECT flag FROM unnest(a.quality_flags) flag WHERE flag ~ '^[A-Z][A-Z0-9_]{0,63}$'),
-                'identifiers',ARRAY(SELECT code FROM checked_codes
-                    WHERE btrim(code)<>'' AND CASE identifier_type
-                        WHEN 'doi' THEN code ~ '^10[.][0-9]{4,9}/[^[:space:]]+$'
-                            AND code !~* '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}'
-                        WHEN 'patent_application' THEN
-                            code ~* '^(CN|ZL)?(19|20)[0-9]{10}([.][0-9X])?$' OR contact_free
-                        WHEN 'patent_publication' THEN
-                            code ~* '^(CN)?[1-9][0-9]{8}([A-Z][0-9]?)?$' OR contact_free
-                        WHEN 'project_approval' THEN contact_free
-                        WHEN 'award' THEN contact_free
-                        ELSE false
-                    END ORDER BY code),
+                'identifiers',ARRAY(SELECT jsonb_build_object('kind',identifier_type,'code',code)
+                    FROM codes WHERE code IS NOT NULL ORDER BY code),
                 'authors',ARRAY(SELECT raw_name FROM authors ORDER BY position_no NULLS LAST,id),
                 'author_ids',ARRAY(SELECT DISTINCT scholar_id FROM authors WHERE scholar_id IS NOT NULL ORDER BY scholar_id),
                 'institution_ids',ARRAY(SELECT i.id FROM orgs o JOIN institution i ON i.id=o.institution_id
@@ -251,12 +280,8 @@ final class PublicDocuments {
                 'source_name',d.source_name,'source_url',r.source_url,'collected_at',r.collected_at,
                 'updated_at',coalesce((SELECT max(u.changed_at) FROM update_record u
                     WHERE u.entity_type=:entity AND u.entity_id=p.id AND u.to_version=p.version),r.collected_at),
-                'identifiers',ARRAY(SELECT p.identifier WHERE btrim(p.identifier)<>'' AND CASE p.identifier_type
-                    WHEN 'scholar_orcid' THEN true
-                    WHEN 'institution_authority_key' THEN
-                        p.identifier !~* '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}'
-                    ELSE false
-                END),
+                'identifiers',ARRAY(SELECT jsonb_build_object('kind',p.identifier_type,'code',p.identifier)
+                    WHERE p.identifier IS NOT NULL),
                 'quality_flags','[]'::jsonb,
                 'year',(SELECT max(year) FROM works),
                 'achievement_ids',ARRAY(SELECT id FROM works ORDER BY id),

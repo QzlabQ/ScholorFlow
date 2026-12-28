@@ -12,6 +12,7 @@ import { canVisit, workspacePages, type WorkspacePage } from './workspacePages'
 import { WorkspacePreview } from './WorkspacePreview'
 
 const CorrectionsRoute = lazy(() => import('./CorrectionsRoute'))
+const AchievementReviews = lazy(() => import('@/features/admin/AchievementReviews'))
 const ClaimReviewRoute = lazy(() => import('./ClaimReviewRoute'))
 const MessagesRoute = lazy(() => import('./MessagesRoute'))
 const ClaimsRoute = lazy(() => import('./ClaimsRoute'))
@@ -77,6 +78,20 @@ function Workspace({ page }: { page?: WorkspacePage }) {
           </Link>
         </main>
       </PublicLayout>
+    )
+  }
+  if (page.to === '/admin/review') {
+    return (
+      <AdminLayout title={page.title}>
+        <Suspense fallback={<LoadingState label="正在加载成果审核" />}>
+          <AchievementReviews
+            api={api}
+            verify={verify}
+            admin={account.roles.includes('admin')}
+            accountId={account.account_id}
+          />
+        </Suspense>
+      </AdminLayout>
     )
   }
   if (page.to === '/admin/matches')

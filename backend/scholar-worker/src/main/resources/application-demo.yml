@@ -17,6 +17,7 @@ scholarflow:
   notification:
     mode: ${SF_NOTIFICATION_MODE:mock}
   search:
+    sync-enabled: ${SF_INDEX_SYNC_ENABLED:false}
     url: ${SF_SEARCH_URL:}
     username: ${SF_SEARCH_USERNAME:}
     password: ${SF_SEARCH_PASSWORD:}

@@ -4,6 +4,11 @@ spring:
   main:
     web-application-type: none
     keep-alive: true
+  # 索引访问较慢时仍需执行心跳、采集与通知。
+  task:
+    scheduling:
+      pool:
+        size: 2
 
 # OBS SDK 在 WARN 级别输出完整对象路径。业务层仅向调用者报告脱敏后的失败类型。
 logging:

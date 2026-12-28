@@ -11,6 +11,7 @@ import { canVisit, workspacePages, type WorkspacePage } from './workspacePages'
 import { WorkspacePreview } from './WorkspacePreview'
 
 const CorrectionsRoute = lazy(() => import('./CorrectionsRoute'))
+const MessagesRoute = lazy(() => import('./MessagesRoute'))
 const StatisticsPage = lazy(() => import('@/features/statistics/StatisticsPage'))
 const ScholarPortalPage = lazy(() =>
   import('@/features/scholar/ScholarPortalPage').then((module) => ({
@@ -44,7 +45,14 @@ function Workspace({ page }: { page?: WorkspacePage }) {
     const staff = account.roles.some((role) => role !== 'researcher')
     return <Navigate replace to={staff ? '/admin' : '/researcher'} />
   }
-  if (!canVisit(page, account)) {
+  const allowed = canVisit(page, account)
+  if (allowed && (page.to === '/admin/notifications' || page.to === '/researcher/messages'))
+    return (
+      <Suspense fallback={<LoadingState label="正在加载消息" />}>
+        <MessagesRoute admin={page.kind === 'admin'} />
+      </Suspense>
+    )
+  if (!allowed) {
     return (
       <PublicLayout>
         <main className="shell py-16">

@@ -30,6 +30,13 @@ export const workspacePages = [
     status: '账号正常',
   },
   {
+    to: '/researcher/messages',
+    kind: 'researcher',
+    title: '个人消息',
+    description: '查看本人的办理进度。',
+    status: '站内消息',
+  },
+  {
     to: '/admin',
     kind: 'admin',
     title: '管理工作台',
@@ -57,12 +64,19 @@ export const workspacePages = [
     description: '按账号标识查看状态和角色信息。',
     status: '账号已核验',
   },
+  {
+    to: '/admin/notifications',
+    kind: 'admin',
+    title: '投递与操作记录',
+    description: '核对通知投递与办理记录。',
+    status: '投递历史',
+  },
 ] as const
 
 export type WorkspacePage = (typeof workspacePages)[number]
 
 export function canVisit(page: WorkspacePage, { roles }: Account) {
-  if (page.to === '/researcher/account') return true
+  if (page.to === '/researcher/account' || page.to === '/researcher/messages') return true
   if (page.kind === 'researcher') return roles.includes('researcher')
   if (roles.includes('admin')) return true
   if (page.to === '/admin/tasks') return roles.includes('collector')

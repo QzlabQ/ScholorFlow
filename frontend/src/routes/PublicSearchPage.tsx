@@ -52,7 +52,7 @@ function resultIdentity(item: Work | Scholar | Institution) {
     return { href: `/achievements/${item.achievement_id}`, title: item.title }
   }
   if (item.entity_type === 'scholar') {
-    return { href: `/scholars/${item.scholar_id}`, title: item.name }
+    return { href: `/scholar-records/${item.scholar_id}`, title: item.name }
   }
   return { href: `/institutions/${item.institution_id}`, title: item.name }
 }

@@ -64,6 +64,7 @@ def steps(command: str, kind: str | None = None) -> list[tuple[str, list[str], P
         ("backend-unit", [_maven(), "-B", "-ntp", "test"], BACKEND),
     ]
     integration = [
+        ("backend-package", [_maven(), "-B", "-ntp", "-DskipTests", "clean", "package"], BACKEND),
         ("migration", [python, "scripts/check_migrations.py"], ROOT),
         ("backend-integration", [_maven(), "-B", "-ntp", "-fae", "verify"], BACKEND),
         ("search", [python, "tests/integration/test_local_search.py", "-v"], ROOT),
@@ -75,7 +76,7 @@ def steps(command: str, kind: str | None = None) -> list[tuple[str, list[str], P
     ]
     coverage = [
         ("jacoco-merge", [_maven(), "-B", "-ntp", "-N", "jacoco:merge"], BACKEND),
-        ("jacoco-report", [_maven(), "-B", "-ntp", "-N", f"-Djacoco.dataFile={BACKEND / 'target/jacoco.exec'}", "jacoco:report"], BACKEND),
+        ("jacoco-report", [_maven(), "-B", "-ntp", f"-Djacoco.dataFile={BACKEND / 'target/jacoco.exec'}", "jacoco:report"], BACKEND),
         ("backend-coverage", [python, "scripts/check_backend_coverage.py"], ROOT),
     ]
     if command == "check":
@@ -141,7 +142,7 @@ def run(command: str, kind: str | None = None) -> int:
         try:
             if name in ("migration", "backend-integration", "search"):
                 _integration_guard()
-            if name.startswith("backend-"):
+            if name.startswith("backend-") or name == "migration":
                 _jdk_guard()
             if name.startswith("chromium"):
                 env["SF_E2E_RUN_ID"] = run_id + ("-mock" if name == "chromium-mock" else "")

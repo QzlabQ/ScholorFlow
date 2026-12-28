@@ -72,15 +72,19 @@ final class PublicDocuments {
             Pattern.compile("[\\p{L}\\p{N}._%+-]+@[\\p{L}\\p{N}.-]+[.]\\p{L}{2,}");
     private static final Pattern AT_SIGN = Pattern.compile("@");
     private static final Pattern PHONE =
-            Pattern.compile("[0-9](?:[\\s.()/_\\p{Pd}\\x{2212}]*[0-9]){6}");
+            Pattern.compile("\\p{Nd}(?:[\\s.()/_·\\p{Pd}\\x{2212}]*\\p{Nd}){6,}+");
     private static final Pattern YEAR_RANGE =
             Pattern.compile(
-                    "(?<![0-9])(?:18|19|20|21)[0-9]{2}\\s*[\\p{Pd}\\x{2212}]\\s*(?:18|19|20|21)[0-9]{2}(?![0-9])");
+                    "(?:18|19|20|21)[0-9]{2}\\s*[\\p{Pd}\\x{2212}]\\s*(?:18|19|20|21)[0-9]{2}");
 
     private static boolean containsContact(String normalized) {
         if (EMAIL.matcher(normalized).find() || AT_SIGN.matcher(normalized).find()) return true;
-        String withoutYearRanges = YEAR_RANGE.matcher(normalized).replaceAll("");
-        return PHONE.matcher(withoutYearRanges).find();
+        // 只豁免完整的年份区间，避免将电话号码的后八位误当作年份删去。
+        var numbers = PHONE.matcher(normalized);
+        while (numbers.find()) {
+            if (!YEAR_RANGE.matcher(numbers.group()).matches()) return true;
+        }
+        return false;
     }
 
     // 只处理展示文字，DOI、ORCID 等结构化标识和对象编号保持原值。
@@ -93,7 +97,7 @@ final class PublicDocuments {
 
     // 索引、结果页和详情共用编号规则。自由填写的编号中，标点分隔的电话也不能公开。
     private static final Pattern CONTACT_NUMBER =
-            Pattern.compile("[0-9](?:[^\\p{L}\\p{N}]*[0-9]){6}");
+            Pattern.compile("\\p{Nd}(?:[^\\p{L}\\p{N}]*\\p{Nd}){6}");
     private static final Pattern APPLICATION =
             Pattern.compile("(?i)(?:CN|ZL)?(?:19|20)[0-9]{10}(?:[.][0-9X])?");
     private static final Pattern PUBLICATION =

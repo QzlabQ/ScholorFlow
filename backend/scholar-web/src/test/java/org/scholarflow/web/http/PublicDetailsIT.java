@@ -362,7 +362,8 @@ class PublicDetailsIT {
         jdbc.sql(
                         """
                         INSERT INTO contribution(achievement_id,raw_name,position_no,roles)
-                        VALUES (?,'作者',1,ARRAY[['author'],['editor']]),(?,'合作者',2,ARRAY['校对'])
+                        VALUES (?,'作者',1,ARRAY[['author'],['editor']]),
+                               (?,'合作者',2,ARRAY['138-2020-2024','校对','138·0013·8000'])
                         """)
                 .params(id, id)
                 .update();
@@ -382,6 +383,13 @@ class PublicDetailsIT {
                         "科技奖",
                         """
                         INSERT INTO award(achievement_id,issuer,award_no) VALUES (?,'学会','13800138000')
+                        """);
+        UUID unicodeAward =
+                work(
+                        "award",
+                        "研究奖",
+                        """
+                        INSERT INTO award(achievement_id,issuer,award_no) VALUES (?,'学会','١٣٨٠٠١٣٨٠٠٠')
                         """);
         UUID project =
                 work(
@@ -414,12 +422,13 @@ class PublicDetailsIT {
                         INSERT INTO patent(achievement_id,country_code,application_no)
                         VALUES (?,'CN','057112345678')
                         """);
-        for (var id : List.of(award, project, patent, landline)) {
+        for (var id : List.of(award, unicodeAward, project, patent, landline)) {
             var result = read("/achievements/" + id, 200);
             assertThat(result.at("/work/identifiers").isEmpty()).isTrue();
             assertThat(result.toString())
                     .doesNotContain(
                             "13800138000",
+                            "١٣٨٠٠١٣٨٠٠٠",
                             "138-0013-8000",
                             "１３８００１３８０００",
                             "010-12345678",

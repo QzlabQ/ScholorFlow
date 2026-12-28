@@ -58,6 +58,13 @@ export const workspacePages = [
     status: '待运行',
   },
   {
+    to: '/admin/matches',
+    kind: 'admin',
+    title: '候选核实与合并',
+    description: '比对原件，确认署名或处理重复记录。',
+    status: '待核实',
+  },
+  {
     to: '/admin/review',
     kind: 'admin',
     title: '成果审核',
@@ -101,6 +108,7 @@ export function canVisit(page: WorkspacePage, { roles }: Account) {
   if (page.kind === 'researcher') return roles.includes('researcher')
   if (roles.includes('admin')) return true
   if (page.to === '/admin/tasks' || page.to === '/admin/sources') return roles.includes('collector')
-  if (page.to === '/admin/review' || page.to === '/admin/claims') return roles.includes('reviewer')
+  if (page.to === '/admin/review' || page.to === '/admin/claims' || page.to === '/admin/matches')
+    return roles.includes('reviewer')
   return page.to === '/admin' && roles.some((role) => role !== 'researcher')
 }

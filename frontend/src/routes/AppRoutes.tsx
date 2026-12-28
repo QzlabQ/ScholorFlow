@@ -13,6 +13,7 @@ import { WorkspacePreview } from './WorkspacePreview'
 
 const ReviewRoute = lazy(() => import('./ReviewCorrectionsRoute'))
 const CorrectionsRoute = lazy(() => import('./CorrectionsRoute'))
+const AchievementReviews = lazy(() => import('@/features/admin/AchievementReviews'))
 const ClaimReviewRoute = lazy(() => import('./ClaimReviewRoute'))
 const MessagesRoute = lazy(() => import('./MessagesRoute'))
 const ClaimsRoute = lazy(() => import('./ClaimsRoute'))
@@ -24,6 +25,7 @@ const ScholarPortalPage = lazy(() =>
 )
 
 const SourcesPage = lazy(() => import('@/features/collection/SourcesPage'))
+const MatchReviewPage = lazy(() => import('@/features/admin/matching'))
 
 function Portal() {
   const session = useSession()
@@ -85,6 +87,34 @@ function Workspace({ page }: { page?: WorkspacePage }) {
       </PublicLayout>
     )
   }
+  if (page.to === '/admin/review') {
+    return (
+      <AdminLayout title={page.title}>
+        <Suspense fallback={<LoadingState label="正在加载成果审核" />}>
+          <AchievementReviews
+            api={api}
+            verify={verify}
+            admin={account.roles.includes('admin')}
+            accountId={account.account_id}
+          />
+        </Suspense>
+      </AdminLayout>
+    )
+  }
+  if (page.to === '/admin/matches')
+    return (
+      <AdminLayout title={page.title}>
+        <Suspense fallback={<LoadingState label="正在加载候选记录" />}>
+          <MatchReviewPage
+            key={account.account_id}
+            api={api}
+            operator={account.account_id}
+            admin={account.roles.includes('admin')}
+            verify={verify}
+          />
+        </Suspense>
+      </AdminLayout>
+    )
   if (page.to === '/admin/claims')
     return (
       <Suspense fallback={<LoadingState label="正在加载认领审核" />}>

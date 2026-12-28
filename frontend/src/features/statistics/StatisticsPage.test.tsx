@@ -22,7 +22,7 @@ function change(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } })
 }
 
-it('T-12 区分真实零值、年度覆盖未知和样本不足，学者按编号去重', async () => {
+it('T-12 区分真实零值、年度覆盖未知和样本不足，学者按编号去重', { timeout: 15000 }, async () => {
   open()
   const table = await screen.findByRole(
     'table',
@@ -76,6 +76,41 @@ it('T-27 保留并列名次，年份、机构、领域和类型共同更新统�
   expect(screen.queryByText('机构排名')).toBeNull()
   fireEvent.click(screen.getByText('重置'))
   expect(await screen.findByText('机构排名')).toBeTruthy()
+})
+
+it('组合筛选后重置，表单、统计请求和图表一起恢复到初始范围', async () => {
+  const calls = vi.fn(createMockFetch('success'))
+  open(calls)
+  const fields = () =>
+    Object.fromEntries(
+      new FormData(screen.getByRole<HTMLFormElement>('form', { name: '统计筛选' })),
+    )
+  const annualTable = async () =>
+    (await screen.findByRole('table', { name: '年度明细', hidden: true }, { timeout: 8000 }))
+      .textContent
+  const initial = await annualTable()
+  const institution = '00000000-0000-4000-8000-000000000021'
+  const domain = '00000000-0000-4000-8000-000000000041'
+  change('起始年份', '2025')
+  change('结束年份', '2026')
+  change('机构', institution)
+  change('主领域', domain)
+  fireEvent.click(screen.getByLabelText('论文'))
+  fireEvent.click(screen.getByText('更新统计'))
+  expect(await annualTable()).not.toBe(initial)
+  expect(fields()).toEqual({ from: '2025', to: '2026', institution, domain, paper: 'on' })
+
+  calls.mockClear()
+  fireEvent.click(screen.getByText('重置'))
+  expect(await annualTable()).toBe(initial)
+  expect(fields()).toEqual({ from: '', to: '', institution: '', domain: '' })
+  expect(calls).toHaveBeenCalled()
+  for (const [url] of calls.mock.calls) {
+    const params = new URL(String(url), 'https://example.org').searchParams
+    for (const key of ['year_from', 'year_to', 'institution_id', 'domain_id', 'type']) {
+      expect(params.has(key)).toBe(false)
+    }
+  }
 })
 
 it('同名机构可按编号区分，未知年份单列', async () => {

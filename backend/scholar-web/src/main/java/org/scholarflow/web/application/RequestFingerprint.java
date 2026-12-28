@@ -5,9 +5,13 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Objects;
 import java.util.TreeSet;
+import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.scholarflow.web.application.WriteReceipts.*;
@@ -75,6 +79,27 @@ public final class RequestFingerprint {
         field(mac, request.path());
         field(mac, Objects.toString(request.expectedVersion(), ""));
         return HexFormat.of().formatHex(mac.doFinal(content.bytes));
+    }
+
+    /** 匿名回执凭据由服务端密钥派生，重放同一受理请求时可原样重新交付。 */
+    public String receiptToken(UUID receiptNo) {
+        Mac mac = mac();
+        field(mac, "correction-receipt-token");
+        field(mac, Objects.requireNonNull(receiptNo).toString());
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(mac.doFinal());
+    }
+
+    public String receiptDigest(String token) {
+        try {
+            return HexFormat.of()
+                    .formatHex(
+                            MessageDigest.getInstance("SHA-256")
+                                    .digest(
+                                            Objects.requireNonNull(token)
+                                                    .getBytes(StandardCharsets.US_ASCII)));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("Cannot initialize receipt digest");
+        }
     }
 
     private Mac mac() {

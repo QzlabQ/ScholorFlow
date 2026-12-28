@@ -51,6 +51,13 @@ export const workspacePages = [
     status: '待审核',
   },
   {
+    to: '/admin/corrections',
+    kind: 'admin',
+    title: '纠错办理',
+    description: '核对原始申请、证据及正式资料，办理纠错与申诉。',
+    status: '待核实',
+  },
+  {
     to: '/admin/accounts',
     kind: 'admin',
     title: '账号管理',

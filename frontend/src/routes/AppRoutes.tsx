@@ -10,6 +10,7 @@ import { PublicSearchPage } from './PublicSearchPage'
 import { canVisit, workspacePages, type WorkspacePage } from './workspacePages'
 import { WorkspacePreview } from './WorkspacePreview'
 
+const ReviewRoute = lazy(() => import('./ReviewCorrectionsRoute'))
 const CorrectionsRoute = lazy(() => import('./CorrectionsRoute'))
 const StatisticsPage = lazy(() => import('@/features/statistics/StatisticsPage'))
 const ScholarPortalPage = lazy(() =>
@@ -56,6 +57,12 @@ function Workspace({ page }: { page?: WorkspacePage }) {
       </PublicLayout>
     )
   }
+  if (page.to === '/admin/corrections')
+    return (
+      <Suspense fallback={<LoadingState label="正在加载纠错办理" />}>
+        <ReviewRoute />
+      </Suspense>
+    )
   return <WorkspacePreview key={page.to} page={page} />
 }
 

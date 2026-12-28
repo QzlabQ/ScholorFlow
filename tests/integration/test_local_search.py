@@ -65,6 +65,26 @@ class LocalSearchTest(unittest.TestCase):
         self.node.request("DELETE", "/sf-achievement-v1/_alias/sf-achievement")
         self.assert_stops_before_writing("review.*sf-achievement")
 
+    def test_restart_keeps_rebuilt_aliases_and_checks_the_active_mapping(self):
+        self.node.prepare()
+        actions = []
+        for kind in KINDS:
+            alias = f"sf-{kind}"
+            name = f"{alias}-v1780000000000"
+            spec = json.loads((MAPPINGS / f"{kind}.json").read_text(encoding="utf-8"))
+            self.node.request("PUT", f"/{name}", spec)
+            actions.extend([
+                {"remove": {"index": alias + "-v1", "alias": alias}},
+                {"add": {"index": name, "alias": alias}},
+            ])
+        self.node.request("POST", "/_aliases", {"actions": actions})
+        with patch.object(self.node, "request", wraps=self.node.request) as calls:
+            self.node.prepare()
+            self.assertTrue(all(call.args[0] == "GET" for call in calls.call_args_list))
+        self.node.request("PUT", "/sf-institution-v1780000000000/_mapping",
+                          {"properties": {"extra": {"type": "keyword"}}})
+        self.assert_stops_before_writing("Mapping.*sf-institution-v1780000000000")
+
     def test_aliases_queries_and_restart(self):
         node = self.node
         node.prepare()

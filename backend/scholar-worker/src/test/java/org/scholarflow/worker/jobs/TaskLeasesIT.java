@@ -297,6 +297,20 @@ class TaskLeasesIT {
 
     @Test
     void fourthInterruptionStopsAndKeepsAttempts() {
+        UUID admin =
+                web.sql(
+                                """
+            INSERT INTO user_account(login_name,credential_ref,roles)
+            VALUES ('active_admin','active_admin','{admin}') RETURNING id
+            """)
+                        .query(UUID.class)
+                        .single();
+        web.sql(
+                        """
+            INSERT INTO user_account(login_name,credential_ref,roles,enabled)
+            VALUES ('old_admin','old_admin','{admin}',false),('reader','reader','{researcher}',true)
+            """)
+                .update();
         UUID id = enqueue(source(), -1);
         for (int i = 0; i < 4; i++) {
             assertThat(
@@ -314,6 +328,22 @@ class TaskLeasesIT {
                                 .query(Integer.class)
                                 .list())
                 .containsExactly(0, 1, 2, 3);
+        assertThat(
+                        worker.sql(
+                                        "SELECT last_error FROM collection_task WHERE id=? AND retry_count=3")
+                                .param(id)
+                                .query(String.class)
+                                .single())
+                .isNotBlank();
+        assertThat(
+                        web.sql(
+                                        """
+            SELECT recipient_id FROM notification_event WHERE target_id=? AND status='stopped'
+            """)
+                                .param(id)
+                                .query(UUID.class)
+                                .list())
+                .containsExactly(admin);
     }
 
     @Test

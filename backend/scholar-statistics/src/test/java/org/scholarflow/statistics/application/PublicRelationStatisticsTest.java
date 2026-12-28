@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.scholarflow.statistics.api.RelationStatistics.Edge;
 import org.scholarflow.statistics.api.RelationStatistics.Institution;
@@ -57,7 +58,8 @@ class PublicRelationStatisticsTest {
                         Map.of(X, "School", Y, "School", Z, "校".repeat(201)),
                         Map.of(),
                         Map.of(A, "同名", B, "同名", C, "丙", D, "丁"));
-        return new PublicRelationStatistics(() -> snapshot, Clock.systemUTC());
+        return new PublicRelationStatistics(
+                () -> snapshot, snapshot::dataVersion, Clock.systemUTC());
     }
 
     // T-27：A 与 B 共同署名，第一篇论文在两个来源中各出现一次。
@@ -143,5 +145,40 @@ class PublicRelationStatisticsTest {
         assertThat(noNetwork.nodes()).isEmpty();
         assertThatIllegalArgumentException()
                 .isThrownBy(() -> new NetworkQuery(filters, 10, BigInteger.ONE));
+    }
+
+    @Test
+    void publicVersionChangesRefreshCachedRankingsAndNetworks() {
+        PublicWork firstWork = work(1, PAPER, Set.of(X), A, B);
+        AtomicReference<StatisticsSnapshot> current =
+                new AtomicReference<>(relationSnapshot(41, firstWork));
+        PublicRelationStatistics service =
+                new PublicRelationStatistics(
+                        current::get, () -> current.get().dataVersion(), Clock.systemUTC());
+        RankingQuery rankingQuery = new RankingQuery(ALL, 10);
+        NetworkQuery networkQuery = new NetworkQuery(ALL, 100, BigInteger.ONE);
+
+        assertThat(service.ranking(rankingQuery).items()).hasSize(1);
+        assertThat(service.network(networkQuery).edges()).containsExactly(new Edge(A, B, 1));
+
+        current.set(relationSnapshot(42, firstWork, work(2, PAPER, Set.of(Y), A, B)));
+
+        var newRanking = service.ranking(rankingQuery);
+        var newNetwork = service.network(networkQuery);
+        assertThat(newRanking.sample().dataVersion()).isEqualTo(42);
+        assertThat(newRanking.items()).hasSize(2);
+        assertThat(newNetwork.sample().dataVersion()).isEqualTo(42);
+        assertThat(newNetwork.edges()).containsExactly(new Edge(A, B, 2));
+    }
+
+    private static StatisticsSnapshot relationSnapshot(long version, PublicWork... works) {
+        return new StatisticsSnapshot(
+                version,
+                Instant.EPOCH,
+                List.of(works),
+                Map.of(),
+                Map.of(X, "School X", Y, "School Y"),
+                Map.of(),
+                Map.of(A, "Alice", B, "Bob"));
     }
 }

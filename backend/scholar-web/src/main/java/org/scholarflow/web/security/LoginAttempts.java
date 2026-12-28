@@ -7,10 +7,9 @@ import java.util.ArrayDeque;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.function.Supplier;
-import org.scholarflow.auth.api.SessionGrant;
 import org.scholarflow.auth.api.UnauthenticatedException;
 
-/** 同一网站进程内按规范登录名串行核验，失败时只记录时间，不保留请求内容。 */
+/** 登录和改密各用一个实例，分别按规范登录名和账号编号计数。只记录失败时间。 */
 public final class LoginAttempts {
     private static final Duration WINDOW = Duration.ofMinutes(15);
     private final Clock clock;
@@ -21,16 +20,16 @@ public final class LoginAttempts {
         java.util.Arrays.setAll(stripes, i -> new Stripe());
     }
 
-    public SessionGrant login(String name, Supplier<SessionGrant> verify) {
+    public <T> T verify(String name, Supplier<T> verify) {
         String key = name.strip().toLowerCase(Locale.ROOT);
-        return stripes[Math.floorMod(key.hashCode(), stripes.length)].login(key, verify);
+        return stripes[Math.floorMod(key.hashCode(), stripes.length)].verify(key, verify);
     }
 
     private final class Stripe {
         private final LinkedHashMap<String, ArrayDeque<Instant>> failures =
                 new LinkedHashMap<>(16, 0.75f, true);
 
-        synchronized SessionGrant login(String key, Supplier<SessionGrant> verify) {
+        synchronized <T> T verify(String key, Supplier<T> verify) {
             Instant now = clock.instant();
             var times = failures.get(key);
             if (times != null) {

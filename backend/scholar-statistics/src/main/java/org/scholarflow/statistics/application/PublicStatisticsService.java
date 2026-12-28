@@ -1,6 +1,7 @@
 package org.scholarflow.statistics.application;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -28,13 +29,16 @@ import org.scholarflow.statistics.domain.PublicWork;
 import org.scholarflow.statistics.domain.StatisticsSnapshot;
 import org.scholarflow.statistics.domain.StatisticsSnapshot.AnnualCoverage;
 
-/** 按当前公开快照计算统计，不保存跨请求缓存。 */
+/** 按当前公开快照计算统计，并按公开数据版本缓存结果。 */
 public final class PublicStatisticsService implements StatisticsService {
     private static final String UNKNOWN_KEY = "unknown";
     private static final String UNASSIGNED_KEY = "unassigned";
+    private static final Duration CACHE_TTL = Duration.ofSeconds(30);
 
     private final StatisticsRepository repository;
     private final Clock clock;
+    private final VersionedResultCache<StatisticsQuery, StatisticsResult> cache =
+            new VersionedResultCache<>(CACHE_TTL, 512);
 
     public PublicStatisticsService(StatisticsRepository repository, Clock clock) {
         this.repository = Objects.requireNonNull(repository, "repository");
@@ -44,6 +48,11 @@ public final class PublicStatisticsService implements StatisticsService {
     @Override
     public StatisticsResult statistics(StatisticsQuery query) {
         Objects.requireNonNull(query, "query");
+        long version = repository.currentPublicVersion();
+        return cache.get(version, query, () -> calculate(query));
+    }
+
+    private StatisticsResult calculate(StatisticsQuery query) {
         StatisticsSnapshot snapshot = repository.load(query);
         List<PublicWork> selected =
                 PublicWorks.selectWorks(snapshot.works(), query.filters(), query.domainMode());

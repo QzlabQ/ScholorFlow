@@ -37,6 +37,8 @@ public class ClaimWrites {
 
     private record Snapshot(UUID applicantId, UUID key, Receipt receipt) {}
 
+    private record ReviewSnapshot(UUID reviewerId, UUID key, Receipt receipt) {}
+
     private final Claims claims;
     private final WriteReceipts receipts;
     private final RequestFingerprint fingerprints;
@@ -151,6 +153,60 @@ public class ClaimWrites {
                 200,
                 null,
                 () -> claims.withdraw(call.actor(), id, version, call.context().requestId()));
+    }
+
+    public Receipt decideClaim(
+            Call call,
+            UUID id,
+            long version,
+            State decision,
+            boolean evidenceChecked,
+            String reason) {
+        var request =
+                new Request(
+                        call.context().requestId(),
+                        call.key(),
+                        "decideClaim",
+                        "POST",
+                        "/api/v1/claims/" + id + "/decisions",
+                        version);
+        var body =
+                mapper.createObjectNode()
+                        .put("decision", decision.name())
+                        .put("evidence_checked", evidenceChecked)
+                        .put("reason", reason);
+        UUID actor = call.actor().accountId();
+        var outcome =
+                receipts.execute(
+                        request,
+                        fingerprints.json(body),
+                        () -> {
+                            claims.authorizeReview(call.actor(), id);
+                            return new WriteReceipts.Account(actor);
+                        },
+                        () -> claims.lockReviewVersion(call.actor(), id),
+                        ignored -> {
+                            var receipt =
+                                    claims.decideClaim(
+                                            call.actor(),
+                                            id,
+                                            version,
+                                            decision,
+                                            reason,
+                                            call.context().requestId());
+                            return new Result(
+                                    200,
+                                    encryptor.encrypt(
+                                            mapper.writeValueAsString(
+                                                    new ReviewSnapshot(
+                                                            actor, call.key(), receipt))));
+                        });
+        var snapshot =
+                mapper.readValue(
+                        encryptor.decrypt(outcome.result().reference()), ReviewSnapshot.class);
+        if (!actor.equals(snapshot.reviewerId()) || !call.key().equals(snapshot.key()))
+            throw new IllegalStateException("回执与审核人不符");
+        return snapshot.receipt();
     }
 
     public UploadReceipt uploadProof(Call call, UUID applicationId, ProofFile file) {

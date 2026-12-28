@@ -1867,7 +1867,7 @@ paths:
       - 门户认领
       summary: 批准或驳回认领
       operationId: decideClaim
-      description: 仅能办理他人处于 reviewing 的申请。批准前确认已核验证据。驳回原因去除首尾空白后至少 10 个字符。决定、授权、操作记录、站内事件和投递待办同次提交。
+      description: 仅能办理他人处于 reviewing 的申请。批准前确认已核验证据。驳回原因去除首尾空白后至少 10 个字符。决定、授权、操作记录和站内事件同次提交；配置外部通知渠道后，投递待办也同次提交。
       security:
       - cookieAuth: []
       parameters:
@@ -6643,7 +6643,7 @@ components:
               type: string
               minLength: 10
               maxLength: 2000
-              pattern: ^\S[\s\S]{8,}\S$
+              pattern: ^\s*\S[\s\S]{8,}\S\s*$
     ClaimSummary:
       type: object
       additionalProperties: false

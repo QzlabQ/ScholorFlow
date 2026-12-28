@@ -184,6 +184,34 @@ final class ClaimController {
         return writes.withdraw(call(request, key), id(applicationId), input.expectedVersion());
     }
 
+    @PostMapping("/{applicationId}/decisions")
+    Receipt decideClaim(
+            @PathVariable String applicationId,
+            @RequestBody @Valid Review input,
+            @RequestHeader("Idempotency-Key") UUID key,
+            HttpServletRequest request) {
+        State decision;
+        try {
+            decision = State.valueOf(input.decision());
+        } catch (IllegalArgumentException unknown) {
+            throw invalid();
+        }
+        if (decision != State.approved && decision != State.rejected) throw invalid();
+        String reason = input.reason() == null ? null : input.reason().strip();
+        if (decision == State.approved) {
+            if (!input.evidenceChecked() || (reason != null && reason.isEmpty())) throw invalid();
+        } else if (reason == null || reason.codePointCount(0, reason.length()) < 10) {
+            throw invalid();
+        }
+        return writes.decideClaim(
+                call(request, key),
+                id(applicationId),
+                input.expectedVersion(),
+                decision,
+                input.evidenceChecked(),
+                reason);
+    }
+
     private static Actor actor(HttpServletRequest request) {
         if (request.getAttribute(AuthenticatedSession.class.getName())
                 instanceof AuthenticatedSession session)
@@ -268,6 +296,17 @@ final class ClaimController {
     }
 
     record VersionCheck(@NotNull @Positive Long expectedVersion) {}
+
+    record Review(
+            @NotNull @Positive Long expectedVersion,
+            @NotNull String decision,
+            @NotNull Boolean evidenceChecked,
+            @CodePointLength(max = 2000) @Pattern(regexp = "[^\\x00]*") String reason) {
+        @Override
+        public String toString() {
+            return "Review[redacted]";
+        }
+    }
 
     static final class Proof {
         @JsonSetter(nulls = Nulls.FAIL)

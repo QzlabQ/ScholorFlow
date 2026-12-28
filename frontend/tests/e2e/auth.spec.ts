@@ -115,6 +115,12 @@ for (const register of [true, false]) {
     await restored
     await expect(page).toHaveURL(target)
     await expect(menu).toBeVisible()
+    if (register) {
+      // 返回检索页后，用户可以直接调整关键词并用鼠标再次检索。
+      await page.getByRole('searchbox').fill('图谱检索')
+      await page.getByRole('button', { name: '检索', exact: true }).click()
+      await expect(page).toHaveURL((url) => url.searchParams.get('q') === '图谱检索')
+    }
     await menu.click()
     await page.getByRole('button', { name: logout }).click()
     await expect(menu).toHaveCount(0)

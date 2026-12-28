@@ -36,7 +36,10 @@ final class PortalController {
         if (!portals.publicExists(id)) throw missing();
         String type = request.getParameter("type");
         if (type != null && !TYPES.contains(type)) throw invalid();
-        return portals.works(id, type, number(request.getParameter("page"), 1, Integer.MAX_VALUE),
+        return portals.works(
+                id,
+                type,
+                number(request.getParameter("page"), 1, Integer.MAX_VALUE),
                 number(request.getParameter("page_size"), 20, 100));
     }
 
@@ -53,9 +56,11 @@ final class PortalController {
     }
 
     private static void parameters(HttpServletRequest request, Set<String> allowed) {
-        request.getParameterMap().forEach((name, values) -> {
-            if (!allowed.contains(name) || values.length != 1) throw invalid();
-        });
+        request.getParameterMap()
+                .forEach(
+                        (name, values) -> {
+                            if (!allowed.contains(name) || values.length != 1) throw invalid();
+                        });
     }
 
     private static UUID id(String text) {

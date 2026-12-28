@@ -118,14 +118,19 @@ class JdbcPortalReads implements PortalReads {
     @Override
     public boolean exists(UUID id) {
         return jdbc.sql("SELECT EXISTS(SELECT FROM scholar_portal WHERE id=:id)")
-                .param("id", id).query(Boolean.class).single();
+                .param("id", id)
+                .query(Boolean.class)
+                .single();
     }
 
     @Override
     public boolean publicExists(UUID id) {
-        return jdbc.sql("SELECT EXISTS(SELECT FROM scholar_portal p "
-                        + "JOIN scholar s ON s.id=p.scholar_id WHERE p.id=:id AND s.is_public)")
-                .param("id", id).query(Boolean.class).single();
+        return jdbc.sql(
+                        "SELECT EXISTS(SELECT FROM scholar_portal p "
+                                + "JOIN scholar s ON s.id=p.scholar_id WHERE p.id=:id AND s.is_public)")
+                .param("id", id)
+                .query(Boolean.class)
+                .single();
     }
 
     @Override
@@ -135,24 +140,37 @@ class JdbcPortalReads implements PortalReads {
 
     @Override
     public Optional<JsonNode> settings(UUID id, UUID owner) {
-        return jdbc.sql(SETTINGS).param("id", id).param("owner", owner)
-                .query(String.class).optional().map(mapper::readTree);
+        return jdbc.sql(SETTINGS)
+                .param("id", id)
+                .param("owner", owner)
+                .query(String.class)
+                .optional()
+                .map(mapper::readTree);
     }
 
     @Override
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Page works(UUID id, String type, int page, int size) {
-        long total = jdbc.sql(COUNT).param("id", id).param("type", type)
-                .query(Long.class).single();
-        List<JsonNode> items = jdbc.sql(WORK).param("id", id).param("type", type)
-                .param("size", size).param("offset", (page - 1L) * size)
-                .query(String.class).list().stream().map(this::complete).toList();
+        long total = jdbc.sql(COUNT).param("id", id).param("type", type).query(Long.class).single();
+        List<JsonNode> items =
+                jdbc
+                        .sql(WORK)
+                        .param("id", id)
+                        .param("type", type)
+                        .param("size", size)
+                        .param("offset", (page - 1L) * size)
+                        .query(String.class)
+                        .list()
+                        .stream()
+                        .map(this::complete)
+                        .toList();
         return new Page(id, items, total, page, size, (long) page * size < total);
     }
 
     private JsonNode complete(String text) {
         JsonNode node = mapper.readTree(text);
-        JsonNode sources = node.has("scholar") ? node.path("scholar").path("sources") : node.path("sources");
+        JsonNode sources =
+                node.has("scholar") ? node.path("scholar").path("sources") : node.path("sources");
         if (!sources.isArray() || sources.isEmpty()) throw new Incomplete();
         return node;
     }

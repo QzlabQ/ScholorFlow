@@ -17,7 +17,13 @@ public interface PortalReads {
 
     Page works(UUID id, String type, int page, int size);
 
-    record Page(UUID portalId, List<JsonNode> items, long total, int page, int pageSize, boolean hasNext) {}
+    record Page(
+            UUID portalId,
+            List<JsonNode> items,
+            long total,
+            int page,
+            int pageSize,
+            boolean hasNext) {}
 
     final class Incomplete extends RuntimeException {
         public Incomplete() {

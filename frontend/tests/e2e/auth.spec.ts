@@ -74,7 +74,7 @@ for (const register of [true, false]) {
   test(`${action}后返回原地址，刷新恢复身份并${logout}`, async ({ page, baseURL }) => {
     const { writes, password, secrets } = await mockSession(page, register)
     const snapshot = await mockPublicSearch(page)
-    const path = register ? '/?type=paper&q=图谱#results' : '/researcher/claims?tab=open#progress'
+    const path = register ? '/?type=paper&q=图谱#results' : '/researcher/works?tab=open#progress'
     const destination = new URL(path, baseURL ?? 'http://127.0.0.1:5173')
     await page.goto(destination.href)
     if (register) destination.searchParams.set('snapshot_token', snapshot)

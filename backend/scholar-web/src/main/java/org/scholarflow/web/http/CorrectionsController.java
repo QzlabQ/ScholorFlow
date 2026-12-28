@@ -14,9 +14,13 @@ import java.util.UUID;
 import org.scholarflow.auth.api.Account;
 import org.scholarflow.auth.api.AuthenticatedSession;
 import org.scholarflow.common.api.RequestContext;
+import org.scholarflow.web.application.CorrectionDecisions;
+import org.scholarflow.web.application.CorrectionDecisions.Call;
+import org.scholarflow.web.application.CorrectionDecisions.Decision;
 import org.scholarflow.web.application.CorrectionService;
 import org.scholarflow.web.application.CorrectionStore;
 import org.scholarflow.web.application.RequestFingerprint;
+import org.scholarflow.web.application.RevisionStore.Revision;
 import org.scholarflow.web.application.WriteReceipts;
 import org.scholarflow.web.security.CsrfTokens;
 import org.springframework.http.ResponseEntity;
@@ -48,11 +52,16 @@ final class CorrectionsController {
             Set.of("reporter_only", "state", "page", "page_size");
 
     private final CorrectionService corrections;
+    private final CorrectionDecisions decisions;
     private final RequestFingerprint fingerprints;
     private final CsrfTokens csrfTokens;
 
     CorrectionsController(
-            CorrectionService corrections, RequestFingerprint fingerprints, CsrfTokens csrfTokens) {
+            CorrectionService corrections,
+            RequestFingerprint fingerprints,
+            CsrfTokens csrfTokens,
+            CorrectionDecisions decisions) {
+        this.decisions = decisions;
         this.corrections = corrections;
         this.fingerprints = fingerprints;
         this.csrfTokens = csrfTokens;
@@ -111,6 +120,126 @@ final class CorrectionsController {
                                 "schema_version", "1.0",
                                 "receipt_no", submitted.receiptNo(),
                                 "state", submitted.state()));
+    }
+
+    @PostMapping("/api/v1/corrections/{correction_id}/revisions")
+    ResponseEntity<Map<String, Object>> prepareResolution(
+            @PathVariable("correction_id") String rawId,
+            @RequestBody JsonNode body,
+            HttpServletRequest request) {
+        var call = adminCall(rawId, body, request);
+        requireExactObject(body, Set.of("expected_version", "changes", "reason"));
+        var changes = body.get("changes");
+        if (!changes.isArray() || changes.isEmpty() || changes.size() > 20)
+            throw invalid("请提交 1 至 20 项修订");
+        for (var change : changes) {
+            requireExactObject(change, Set.of("property", "new_value", "evidence_url"));
+            requireString(change, "property");
+            if (!change.get("new_value").isNull()) checkedText(change, "new_value", 500);
+            requireEvidenceUrl(change);
+        }
+        Revision revision = decisions.prepare(call, changes, checkedText(body, "reason", 2000));
+        return ResponseEntity.created(
+                        URI.create(
+                                "/api/v1/corrections/"
+                                        + call.id()
+                                        + "/revisions/"
+                                        + revision.ref()))
+                .body(summary(revision));
+    }
+
+    @GetMapping("/api/v1/corrections/{correction_id}/revisions/{resolution_ref}")
+    Map<String, Object> getRevision(
+            @PathVariable("correction_id") String rawId,
+            @PathVariable("resolution_ref") String rawRef,
+            HttpServletRequest request) {
+        administrator(request);
+        Revision revision = decisions.get(parseUuid(rawId), parseUuid(rawRef));
+        return Map.of(
+                "revision",
+                summary(revision),
+                "proposed",
+                Map.of(
+                        "expected_version",
+                        revision.version(),
+                        "changes",
+                        revision.changes(),
+                        "reason",
+                        revision.reason()));
+    }
+
+    private static Map<String, Object> summary(Revision revision) {
+        return Map.of(
+                "resolution_ref",
+                revision.ref(),
+                "correction_id",
+                revision.correction(),
+                "expected_version",
+                revision.version(),
+                "created_at",
+                revision.created());
+    }
+
+    @PostMapping("/api/v1/corrections/{correction_id}/decisions")
+    Map<String, Object> handleIssue(
+            @PathVariable("correction_id") String rawId,
+            @RequestBody JsonNode body,
+            HttpServletRequest request) {
+        var call = adminCall(rawId, body, request);
+        String state = requireEnum(body, "expected_state", Set.of("submitted", "processing"));
+        String decision =
+                requireEnum(
+                        body,
+                        "decision",
+                        state.equals("submitted")
+                                ? Set.of("processing")
+                                : Set.of("accepted", "rejected"));
+        boolean accepted = decision.equals("accepted");
+        requireExactObject(
+                body,
+                accepted
+                        ? Set.of(
+                                "expected_state",
+                                "expected_version",
+                                "decision",
+                                "reason",
+                                "resolution_ref")
+                        : Set.of("expected_state", "expected_version", "decision", "reason"));
+        var command =
+                new Decision(
+                        state,
+                        decision,
+                        checkedText(body, "reason", 2000),
+                        accepted ? parseUuid(requireString(body, "resolution_ref")) : null);
+        var result = decisions.handle(call, command);
+        return detailBody(call.context().requestId(), result);
+    }
+
+    private static AuthenticatedSession administrator(HttpServletRequest request) {
+        var session = requireSession(request);
+        if (!isAdministrator(session)) throw new ApiFailure(FORBIDDEN, "需要管理员权限");
+        if (!request.getParameterMap().isEmpty()) throw invalid("查询参数无效");
+        return session;
+    }
+
+    private Call adminCall(String rawId, JsonNode body, HttpServletRequest request) {
+        var session = administrator(request);
+        return new Call(
+                parseUuid(rawId),
+                requestContext(request),
+                session.account().id(),
+                session.id(),
+                parseUuid(request.getHeader("Idempotency-Key")),
+                requirePositiveLong(body, "expected_version"),
+                fingerprints.json(body));
+    }
+
+    private static String checkedText(JsonNode body, String field, int limit) {
+        String value = requireString(body, field);
+        if (value.isBlank()
+                || value.indexOf('\0') >= 0
+                || value.codePointCount(0, value.length()) > limit) throw invalid(field + " 参数无效");
+        return value;
     }
 
     @GetMapping("/api/v1/receipts/{receipt_no}")

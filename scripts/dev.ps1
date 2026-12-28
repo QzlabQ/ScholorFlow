@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $scriptPath = Join-Path $PSScriptRoot 'dev_env.py'
 $pythonLauncher = Get-Command py -ErrorAction SilentlyContinue
 
-if ($pythonLauncher) {
+if ($pythonLauncher -and -not $env:VIRTUAL_ENV) {
     & $pythonLauncher.Source -3 $scriptPath @args
     exit $LASTEXITCODE
 }

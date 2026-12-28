@@ -744,6 +744,8 @@ paths:
                 claimed: false
                 version: 1
                 visible_count: 1
+                orcid_display_status: missing
+                research_area_display_status: missing
                 updated_at: '2026-11-15T09:30:00+08:00'
         '400':
           $ref: '#/components/responses/E400'
@@ -1865,7 +1867,7 @@ paths:
       - 门户认领
       summary: 批准或驳回认领
       operationId: decideClaim
-      description: 仅能办理他人处于 reviewing 的申请。批准前确认已核验证据。驳回原因去除首尾空白后至少 10 个字符。决定、授权、操作记录、站内事件和投递待办同次提交。
+      description: 仅能办理他人处于 reviewing 的申请。批准前确认已核验证据。驳回原因去除首尾空白后至少 10 个字符。决定、授权、操作记录和站内事件同次提交；配置外部通知渠道后，投递待办也同次提交。
       security:
       - cookieAuth: []
       parameters:
@@ -4047,7 +4049,7 @@ paths:
       - 资料复核
       summary: 查看两端证据与得分
       operationId: matchDetail
-      description: 分项说明算法版本、证据冲突和两端资料版本。署名的版本取所属成果版本。
+      description: 仅审核人或管理员可读取。返回比对时保存的两端资料、缺项、冲突和分项得分，并返回当前资料版本；署名的版本取所属成果版本。原件摘要不包含私有存储引用或证明正文。
       security:
       - cookieAuth: []
       parameters:
@@ -4875,7 +4877,7 @@ paths:
       - 会话
       summary: 修改本人密码
       operationId: changePassword
-      description: 核对原密码和版本，更新后撤销全部会话并清除 Cookie。
+      description: 新旧密码相同时返回 400。原密码错误返回 401，同一账号在 15 分钟内连续输错 5 次后，后续请求返回 429，Retry-After 表示还需等待的秒数。版本过期返回 409。更新后撤销全部会话并清除 Cookie。
       security:
       - cookieAuth: []
       parameters:
@@ -6160,6 +6162,14 @@ components:
           format: uuid
         scholar:
           $ref: '#/components/schemas/Scholar'
+        orcid_display_status:
+          type: string
+          enum: [public, missing, protected]
+          description: ORCID 的公开状态；missing 表示未提供，protected 表示已有资料但不公开。
+        research_area_display_status:
+          type: string
+          enum: [public, missing, protected]
+          description: 研究方向的公开状态；missing 表示未提供，protected 表示已有资料但不公开。
         claimed:
           type: boolean
         version:
@@ -6182,6 +6192,8 @@ components:
       - schema_version
       - portal_id
       - scholar
+      - orcid_display_status
+      - research_area_display_status
       - claimed
       - version
       - visible_count
@@ -6631,7 +6643,7 @@ components:
               type: string
               minLength: 10
               maxLength: 2000
-              pattern: ^\S[\s\S]{8,}\S$
+              pattern: ^\s*\S[\s\S]{8,}\S\s*$
     ClaimSummary:
       type: object
       additionalProperties: false
@@ -9025,6 +9037,63 @@ components:
       - page
       - page_size
       - has_next
+    MatchOriginal:
+      type: object
+      additionalProperties: false
+      description: 比对时保存的可展示原件摘要；字段不适用于当前对象时使用空数组或省略可选属性。
+      properties:
+        object_id:
+          type: string
+          format: uuid
+        record_id:
+          type: string
+          format: uuid
+          description: 成果原件编号；人员或机构无对应原件时省略。
+        kind:
+          type: string
+          enum: [achievement, scholar, institution, contribution]
+        label:
+          type: string
+          minLength: 1
+          maxLength: 500
+        version:
+          type: integer
+          minimum: 0
+          description: 比对时保存的版本；尚未生成正式版本时为 0。署名取所属成果版本。
+        year:
+          type: [integer, 'null']
+          minimum: 1800
+        identifiers:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              type: {type: string, minLength: 1, maxLength: 100}
+              value: {type: string, minLength: 1, maxLength: 500}
+            required: [type, value]
+        authors:
+          type: array
+          items: {type: string, minLength: 1, maxLength: 200}
+        institutions:
+          type: array
+          items: {type: string, minLength: 1, maxLength: 300}
+        venue: {type: string, minLength: 1, maxLength: 300}
+        affiliations:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              institution_id: {type: string, format: uuid}
+              start: {type: [string, 'null'], format: date}
+              end: {type: [string, 'null'], format: date}
+            required: [institution_id, start, end]
+        source_name: {type: string, minLength: 1, maxLength: 200}
+        source_record_id: {type: string, minLength: 1, maxLength: 200}
+        source_url: {type: string, format: uri, maxLength: 2000}
+        collected_at: {type: string, format: date-time}
+      required: [object_id, kind, label, version, identifiers, authors, institutions, affiliations]
     MatchDetail:
       type: object
       additionalProperties: false
@@ -9041,11 +9110,21 @@ components:
         left_label:
           type: string
           minLength: 1
-          maxLength: 200
+          maxLength: 500
         right_label:
           type: string
           minLength: 1
-          maxLength: 200
+          maxLength: 500
+        left_original:
+          $ref: '#/components/schemas/MatchOriginal'
+        right_original:
+          $ref: '#/components/schemas/MatchOriginal'
+        missing_left:
+          type: array
+          items: {type: string, minLength: 1, maxLength: 200}
+        missing_right:
+          type: array
+          items: {type: string, minLength: 1, maxLength: 200}
         evidence_summary:
           type: string
           minLength: 1
@@ -9090,6 +9169,10 @@ components:
       - candidate
       - left_label
       - right_label
+      - left_original
+      - right_original
+      - missing_left
+      - missing_right
       - evidence_summary
       - feature_scores
       - left_version

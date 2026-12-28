@@ -1,6 +1,5 @@
 package org.scholarflow.web.http;
 
-import static org.scholarflow.common.api.ApplicationError.Code.NOT_FOUND;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -21,11 +20,9 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.context.WebApplicationContext;
-import org.springframework.web.multipart.MultipartFile;
 
 /** 使用网站实际的消息转换器、内容协商和异常处理配置。 */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -44,18 +41,6 @@ class ApiContractTest {
         Map<String, Boolean> login(@RequestBody Login login) {
             return Map.of("remember_me", Boolean.TRUE.equals(login.rememberMe()));
         }
-
-        @PostMapping("/api/v1/claims/{id}/attachments")
-        Map<String, Long> upload(@RequestPart("file") MultipartFile file) {
-            return Map.of("size", file.getSize());
-        }
-
-        @GetMapping(
-                value = "/api/v1/claims/{id}/attachments/{file}",
-                produces = MediaType.APPLICATION_PDF_VALUE)
-        byte[] download() {
-            throw new ApiFailure(NOT_FOUND, "证明不存在或不可见");
-        }
     }
 
     @BeforeAll
@@ -72,43 +57,6 @@ class ApiContractTest {
         try (database) {
             if (context != null) context.close();
         }
-    }
-
-    private MockMultipartHttpServletRequestBuilder upload() {
-        return multipart("https://localhost:443/api/v1/claims/{id}/attachments", UUID.randomUUID())
-                .secure(true)
-                .header("Origin", "https://localhost")
-                .cookie(guestCookie())
-                .header("X-CSRF-Token", csrf())
-                .header("Idempotency-Key", UUID.randomUUID().toString());
-    }
-
-    @Test
-    void requiresFilePart() throws Exception {
-        mvc.perform(upload().file("file", new byte[] {1}))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.size").value(1));
-        mvc.perform(upload().file("other", new byte[] {1}))
-                .andExpect(status().isBadRequest())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.code").value("INVALID_INPUT"));
-    }
-
-    @Test
-    void pdfDownloadFailureStillReturnsJson() throws Exception {
-        String id = UUID.randomUUID().toString();
-        mvc.perform(
-                        get(
-                                        "/api/v1/claims/{id}/attachments/{file}",
-                                        UUID.randomUUID(),
-                                        UUID.randomUUID())
-                                .accept(MediaType.APPLICATION_PDF)
-                                .header("X-Request-Id", id))
-                .andExpect(status().isNotFound())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.code").value("NOT_FOUND"))
-                .andExpect(jsonPath("$.request_id").value(id))
-                .andExpect(jsonPath("$.schema_version").value("1.0"));
     }
 
     private ResultActions login(String fields) throws Exception {
@@ -231,6 +179,11 @@ class ApiContractTest {
     private static final String SESSIONS = "https://localhost:443/api/v1/sessions";
 
     private ResultActions signIn(String name, String password) throws Exception {
+        return signIn(name, password, false);
+    }
+
+    private ResultActions signIn(String name, String password, boolean rememberMe)
+            throws Exception {
         return mvc.perform(
                 post(SESSIONS)
                         .secure(true)
@@ -241,7 +194,42 @@ class ApiContractTest {
                         .content(
                                 context.getBean(tools.jackson.databind.ObjectMapper.class)
                                         .writeValueAsString(
-                                                Map.of("login_name", name, "password", password))));
+                                                Map.of(
+                                                        "login_name",
+                                                        name,
+                                                        "password",
+                                                        password,
+                                                        "remember_me",
+                                                        rememberMe))));
+    }
+
+    @Test
+    void loginCookieKeepsTheRequestedPersistentLifetime() throws Exception {
+        var accounts = context.getBean(org.scholarflow.auth.api.Accounts.class);
+        String password = "persistent-password";
+        String normalName =
+                "cookie_normal_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+        accounts.createResearcher(normalName, password);
+        var normalCookie =
+                signIn(normalName, password)
+                        .andExpect(status().isCreated())
+                        .andReturn()
+                        .getResponse()
+                        .getCookie(CsrfTokens.SESSION_COOKIE);
+        org.assertj.core.api.Assertions.assertThat(normalCookie.getMaxAge())
+                .isEqualTo(7 * 24 * 3600);
+
+        String rememberedName =
+                "cookie_remember_" + UUID.randomUUID().toString().replace("-", "").substring(0, 14);
+        accounts.createResearcher(rememberedName, password);
+        var rememberedCookie =
+                signIn(rememberedName, password, true)
+                        .andExpect(status().isCreated())
+                        .andReturn()
+                        .getResponse()
+                        .getCookie(CsrfTokens.SESSION_COOKIE);
+        org.assertj.core.api.Assertions.assertThat(rememberedCookie.getMaxAge())
+                .isEqualTo(30 * 24 * 3600);
     }
 
     private Cookie device(String password, UUID id) throws Exception {

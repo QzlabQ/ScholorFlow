@@ -78,7 +78,10 @@ jobs:
     name: dependency-audit
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 45
+    env:
+      OSV_SCANNER_VERSION: v2.8.1
+      OSV_SCANNER_SHA256: 57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f
     steps:
       - name: Check out repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -105,13 +108,32 @@ jobs:
           mkdir -p ../security-reports
           npm audit --audit-level=high --json > ../security-reports/npm-audit.json
 
-      - name: Check Maven dependencies
+      - name: Install pinned OSV Scanner
+        if: success() || failure()
+        run: |
+          curl --fail --location --silent --show-error \
+            "https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64" \
+            --output "$RUNNER_TEMP/osv-scanner"
+          printf '%s  %s\n' "$OSV_SCANNER_SHA256" "$RUNNER_TEMP/osv-scanner" | sha256sum --check -
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+          "$RUNNER_TEMP/osv-scanner" --version
+
+      - name: Build Maven dependency inventory
         if: success() || failure()
         working-directory: backend
         run: |
-          ./mvnw -B -ntp org.owasp:dependency-check-maven:13.0.0:aggregate \
-            -DfailBuildOnCVSS=7 -Dformat=JSON -DfailOnError=true
-          cp target/dependency-check-report.json ../security-reports/maven-dependency-check.json
+          ./mvnw -B -ntp -DskipTests package
+          ./mvnw -B -ntp org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeAggregateBom \
+            -DoutputFormat=json -DoutputReactorProjects=false
+          test -s target/bom.json
+
+      - name: Check Maven manifests and npm lockfile
+        if: success() || failure()
+        run: |
+          mkdir -p security-reports
+          "$RUNNER_TEMP/osv-scanner" scan source --no-resolve --format=json \
+            --output-file=security-reports/osv-dependencies.json \
+            --lockfile=backend/target/bom.json --lockfile=frontend/package-lock.json
 
       - name: Save dependency reports
         if: always()
@@ -120,7 +142,7 @@ jobs:
           name: dependency-audit-reports
           path: |
             security-reports/npm-audit.json
-            security-reports/maven-dependency-check.json
-            backend/target/dependency-check-report.json
+            security-reports/osv-dependencies.json
+            backend/target/bom.json
           if-no-files-found: error
           retention-days: 14

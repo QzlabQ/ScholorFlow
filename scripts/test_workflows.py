@@ -166,8 +166,11 @@ class WorkflowTests(unittest.TestCase):
         audit = workflow["jobs"]["dependency-audit"]
         commands = "\n".join(step.get("run", "") for step in audit["steps"])
         self.assertIn("npm audit --audit-level=high", commands)
-        self.assertIn("dependency-check-maven:13.0.0:aggregate", commands)
-        self.assertIn("-DfailBuildOnCVSS=7", commands)
+        self.assertIn("OSV_SCANNER_SHA256", commands)
+        self.assertIn("sha256sum --check", commands)
+        self.assertIn("cyclonedx-maven-plugin:2.9.3:makeAggregateBom", commands)
+        self.assertIn("scan source --no-resolve --format=json", commands)
+        self.assertIn("--lockfile=backend/target/bom.json", commands)
 
     def test_damaged_design_copy_fails(self):
         with tempfile.TemporaryDirectory() as directory:

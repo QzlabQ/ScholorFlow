@@ -379,10 +379,15 @@ class PublicIndexIT extends IndexFixture {
     }
 
     @Test
-    void filtersPrivateEmailsFromTypedIdentifiersAndPreservesYearRanges() throws Exception {
+    void filtersContactsFromTypedIdentifiersAndPreservesYearRanges() throws Exception {
         UUID project = project("project-owner@example.invalid");
         assertThat(indexed(ACHIEVEMENT, project).path("identifiers").toString())
                 .doesNotContain("project-owner@example.invalid");
+        for (String phone : List.of("13800138000", "138–0013—8000", "138−0013−8000")) {
+            assertThat(indexed(ACHIEVEMENT, project(phone)).path("identifiers").size()).isZero();
+        }
+        assertThat(indexed(ACHIEVEMENT, project("Grant-2025")).at("/identifiers/0").asString())
+                .isEqualTo("Grant-2025");
 
         UUID institution =
                 insert(

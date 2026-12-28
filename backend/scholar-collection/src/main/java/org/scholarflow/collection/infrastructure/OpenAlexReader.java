@@ -16,8 +16,16 @@ public final class OpenAlexReader implements BibliographicReader {
     private static final String SOURCE = "D01 OpenAlex 论文、作者和机构";
     private static final String LICENSE = "自动读取 CC0 书目元数据，排除全文";
 
+    public record Item(RawRecord record, JsonNode raw) {}
+
+    public record ItemPage(List<Item> items, Optional<String> nextCursor) {}
+
     @Override
     public URI request(BibliographicQuery query) {
+        return request(query, List.of());
+    }
+
+    public URI request(BibliographicQuery query, List<String> recordIds) {
         if (!query.endpoint().getHost().equalsIgnoreCase("api.openalex.org")
                 || !query.endpoint().getPath().replaceAll("/+$", "").equals("/works"))
             throw new IllegalArgumentException("endpoint is not OpenAlex");
@@ -33,6 +41,9 @@ public final class OpenAlexReader implements BibliographicReader {
         }
         if (!query.institutionIds().isEmpty())
             filters.add("institutions.id:" + String.join("|", query.institutionIds()));
+        if (recordIds != null && !recordIds.isEmpty()) {
+            addRecordFilters(filters, recordIds);
+        }
         var params = new ArrayList<String>();
         if (!filters.isEmpty()) params.add("filter=" + enc(String.join(",", filters)));
         params.add("per-page=100");
@@ -40,12 +51,38 @@ public final class OpenAlexReader implements BibliographicReader {
         return URI.create(query.endpoint() + "?" + String.join("&", params));
     }
 
+    private static void addRecordFilters(List<String> filters, List<String> recordIds) {
+        var dois = new ArrayList<String>();
+        var openAlexIds = new ArrayList<String>();
+        for (String raw : recordIds) {
+            if (raw == null || raw.isBlank()) continue;
+            var doi = NormalizationBridge.doi(raw);
+            if (doi.isPresent()) {
+                dois.add(doi.get());
+            } else {
+                openAlexIds.add(raw.strip());
+            }
+        }
+        if (!openAlexIds.isEmpty()) {
+            filters.add("openalex:" + String.join("|", openAlexIds));
+        }
+        if (!dois.isEmpty()) {
+            filters.add("doi:" + String.join("|", dois));
+        }
+    }
+
     @Override
     public BibliographicPage parse(JsonNode response, URI requestUri, Instant collectedAt) {
+        var page = parseItems(response, requestUri, collectedAt);
+        return new BibliographicPage(
+                page.items().stream().map(Item::record).toList(), page.nextCursor());
+    }
+
+    public ItemPage parseItems(JsonNode response, URI requestUri, Instant collectedAt) {
         var results = response.path("results");
         if (!results.isArray())
             throw new IllegalArgumentException("OpenAlex results must be an array");
-        var records = new ArrayList<RawRecord>();
+        var items = new ArrayList<Item>();
         for (var item : results) {
             String id = ReaderSupport.text(item, "id");
             var authors = new ArrayList<Author>();
@@ -94,27 +131,28 @@ public final class OpenAlexReader implements BibliographicReader {
                     && year.isBlank()
                     && authors.isEmpty()) continue;
             String recordKey = id.isBlank() ? item.toString() : id;
-            records.add(
-                    new RawRecord(
-                            ReaderSupport.id(SOURCE, recordKey),
-                            new RawRecord.Source(
-                                    SOURCE,
-                                    requestUri.toString(),
-                                    collectedAt,
-                                    LICENSE,
-                                    id.isBlank() ? null : id),
-                            "paper",
-                            title,
-                            year,
-                            identifiers,
-                            authors,
-                            institutions,
-                            domains,
-                            1));
+            items.add(
+                    new Item(
+                            new RawRecord(
+                                    ReaderSupport.id(SOURCE, recordKey),
+                                    new RawRecord.Source(
+                                            SOURCE,
+                                            requestUri.toString(),
+                                            collectedAt,
+                                            LICENSE,
+                                            id.isBlank() ? null : id),
+                                    "paper",
+                                    title,
+                                    year,
+                                    identifiers,
+                                    authors,
+                                    institutions,
+                                    domains,
+                                    1),
+                            item));
         }
         String cursor = ReaderSupport.text(response.path("meta"), "next_cursor");
-        return new BibliographicPage(
-                records, cursor.isBlank() ? Optional.empty() : Optional.of(cursor));
+        return new ItemPage(items, cursor.isBlank() ? Optional.empty() : Optional.of(cursor));
     }
 
     private static String enc(String value) {

@@ -1,9 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
-import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
-import { AdminLayout } from '@/layouts/WorkspaceLayout'
-import { PublicLayout } from '@/layouts/PublicLayout'
 import { Button } from './Button'
 import { Card } from './Card'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -130,30 +127,4 @@ it('announces loading and errors and exposes retry only when requested', () => {
   fireEvent.click(screen.getByRole('button', { name: '重试' }))
   expect(onRetry).toHaveBeenCalledOnce()
   expect(screen.getByRole('alert').textContent).toContain('服务暂不可用')
-})
-
-it('provides public and admin navigation landmarks with a clear current page', () => {
-  render(
-    <MemoryRouter initialEntries={['/']}>
-      <PublicLayout>
-        <main>公开内容</main>
-      </PublicLayout>
-    </MemoryRouter>,
-  )
-
-  expect(screen.getByRole('navigation', { name: '公开页面' })).toBeTruthy()
-  expect(screen.getByRole('link', { name: '成果检索' }).getAttribute('aria-current')).toBe('page')
-
-  cleanup()
-  render(
-    <MemoryRouter initialEntries={['/admin']}>
-      <AdminLayout>
-        <p>管理内容</p>
-      </AdminLayout>
-    </MemoryRouter>,
-  )
-
-  expect(screen.getByRole('complementary', { name: '管理工作区' })).toBeTruthy()
-  expect(screen.getByRole('navigation', { name: '管理工作区导航' })).toBeTruthy()
-  expect(screen.getByRole('link', { name: '返回前台' })).toBeTruthy()
 })

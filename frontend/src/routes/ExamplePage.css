@@ -8,6 +8,7 @@
 .search-banner::before,
 .search-banner::after {
   content: '';
+  pointer-events: none;
   position: absolute;
   width: 1150px;
   height: 400px;

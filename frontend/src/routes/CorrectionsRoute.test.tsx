@@ -158,12 +158,17 @@ it('T-19 版本冲突后保留输入，核对版本并修改再提交时换请�
 })
 
 it('T-30 响应丢失后只手动重试，重用原内容和请求键', async () => {
-  const requests = open()
+  const identify = vi.fn(guest)
+  const requests = open(undefined, identify)
   requests.mockRejectedValueOnce(new TypeError('offline'))
   await fillReport()
+  expect(identify).toHaveBeenCalledOnce()
   click('提交纠错')
   await screen.findByRole('alert')
   expect(requests).toHaveBeenCalledOnce()
+  fireEvent.focus(window)
+  await waitFor(() => expect(identify).toHaveBeenCalledTimes(4))
+  await screen.findByRole('button', { name: '提交纠错' })
   click('提交纠错')
   await screen.findByText('申请已提交')
   const [first, second] = requests.mock.calls.map(([, init]) => new Headers(init?.headers))
@@ -256,7 +261,8 @@ it('登录中途失效时清除本人页面，不循环读取受限记录', asyn
       'WWW-Authenticate': 'Session realm="ScholarFlow"',
     }),
   )
-  expect((await screen.findByRole('alert')).textContent).toContain('登录已失效')
+  expect(await screen.findByText('登录已过期')).toBeTruthy()
+  expect(await screen.findByText('请登录后查看本人申请')).toBeTruthy()
   expect(screen.queryByText(/当前账号/)).toBeNull()
   expect(requests).toHaveBeenCalledOnce()
 })
@@ -340,6 +346,23 @@ it('T-30 匿名回执要求成对输入，只向对应编号发送请求头，�
   click('清空')
   expect(screen.queryByText('处理中')).toBeNull()
   expect(input('私密凭据').value.length).toBe(0)
+})
+
+it('提交前核验失败不发送内容，核实为原账号后可以继续提交', async () => {
+  const identify = vi.fn(member)
+  const requests = open(undefined, identify)
+  await fillReport()
+  identify.mockImplementationOnce(createMockFetch('unavailable'))
+  click('提交纠错')
+  expect((await screen.findByRole('alert')).textContent).toContain('请求编号')
+  expect(screen.queryByRole('button', { name: '提交纠错' })).toBeNull()
+  expect(requests).not.toHaveBeenCalled()
+  click('重试')
+  await screen.findByRole('button', { name: '提交纠错' })
+  expect(input('问题说明').value).toBe(reason)
+  click('提交纠错')
+  await screen.findByText('申请已提交')
+  expect(requests).toHaveBeenCalledOnce()
 })
 
 it('暂时不能核实身份时隐藏已填写的内容，同一会话重试后恢复，退出则丢弃', async () => {

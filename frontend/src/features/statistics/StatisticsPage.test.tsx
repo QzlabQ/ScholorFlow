@@ -142,11 +142,12 @@ it('同名机构可按编号区分，未知年份单列', async () => {
 
 it('统计服务出错时展示请求编号，重试成功后恢复', async () => {
   open(createMockFetch('unavailable'))
-  expect((await screen.findByRole('alert')).textContent).toMatch(/请求编号 .{36}/)
-  expect(screen.queryByText(/没有符合条件/)).toBeNull()
+  const dashboard = within(await screen.findByRole('main'))
+  expect((await dashboard.findByRole('alert')).textContent).toMatch(/请求编号 .{36}/)
+  expect(dashboard.queryByText(/没有符合条件/)).toBeNull()
   vi.stubGlobal('fetch', createMockFetch('success'))
-  fireEvent.click(screen.getByText('重试'))
-  expect(await screen.findByText('公开成果')).toBeTruthy()
+  fireEvent.click(dashboard.getByRole('button', { name: '重试' }))
+  expect(await dashboard.findByText('公开成果')).toBeTruthy()
 })
 
 it('公开版本发生变化时不会把旧的机构排名与新统计混在一起', async () => {

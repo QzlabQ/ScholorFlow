@@ -190,3 +190,34 @@ it('版本冲突保留输入，用户重新提交时使用服务端返回的新�
   expect(writes.map((body) => body.expected_version)).toEqual([1, 2])
   expect(writes[1]?.display_name).toBe('新显示名')
 })
+
+it('改密遇到版本冲突时保留输入，手动重试使用最新版本', async () => {
+  const mock = createMockFetch('success')
+  const versions: number[] = []
+  openAccountPage(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'https://local.test')
+    if (url.pathname === '/api/v1/accounts/me' && init?.method === 'GET')
+      return response(init, { account: profile })
+    if (url.pathname === '/api/v1/accounts/me/password') {
+      versions.push(JSON.parse(String(init?.body)).expected_version)
+      if (versions.length === 1)
+        return response(init, { code: 'CONFLICT', message: '账号已更新', current_version: 2 }, 409)
+      return response(init, { account_id: profile.account_id, version: 3 })
+    }
+    return mock(input, init)
+  })
+
+  fireEvent.change(await screen.findByLabelText('原密码'), {
+    target: { value: 'current-password' },
+  })
+  for (const label of ['新密码', '再次输入新密码']) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value: 'new-password-123' } })
+  }
+  const submit = screen.getByRole('button', { name: '更改密码并退出设备' })
+  fireEvent.click(submit)
+  await screen.findByRole('alert')
+  expect(versions).toEqual([1])
+  fireEvent.click(submit)
+  await screen.findByRole('heading', { name: '登录 ScholarFlow' })
+  expect(versions).toEqual([1, 2])
+})

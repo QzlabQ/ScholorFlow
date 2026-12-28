@@ -122,7 +122,10 @@ export function AccountSettingsPage() {
       setProfileStatus('个人资料已保存。')
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
-        if (error.currentVersion) setExpectedVersion(error.currentVersion)
+        if (error.currentVersion) {
+          setExpectedVersion(error.currentVersion)
+          setProfile({ ...profile, version: error.currentVersion })
+        }
         setProfileError(`${error.message} 已保留本次输入，核对后可以重新提交。`)
       } else {
         if (!(error instanceof ApiError) || error.code !== 'NETWORK_ERROR')
@@ -168,6 +171,11 @@ export function AccountSettingsPage() {
     } catch (error) {
       if (!(error instanceof ApiError) || error.code !== 'NETWORK_ERROR')
         passwordRequest.current = undefined
+      if (error instanceof ApiError && error.status === 409 && error.currentVersion) {
+        setProfile({ ...profile, version: error.currentVersion })
+        setPasswordError(`${error.message} 已保留输入，请核对后重新提交。`)
+        return
+      }
       if (error instanceof ApiError && error.status === 401) {
         try {
           if (await verify()) {
@@ -216,6 +224,7 @@ export function AccountSettingsPage() {
           <form className="mt-5 grid gap-4" onSubmit={saveProfile}>
             <Input
               autoComplete="name"
+              disabled={saving}
               label="显示名"
               maxLength={80}
               onChange={(event) => {
@@ -228,6 +237,7 @@ export function AccountSettingsPage() {
             />
             <Input
               autoComplete="email"
+              disabled={saving}
               label="邮箱"
               maxLength={254}
               onChange={(event) => {
@@ -241,6 +251,7 @@ export function AccountSettingsPage() {
             />
             <Input
               autoComplete="organization"
+              disabled={saving}
               label="自述单位"
               maxLength={200}
               onChange={(event) => {
@@ -252,7 +263,7 @@ export function AccountSettingsPage() {
               hint="留空后保存会清除自述单位。"
             />
             <div className="flex flex-wrap items-center gap-3">
-              <Button type="submit" loading={saving} disabled={saving}>
+              <Button type="submit" loading={saving} disabled={saving || passwordBusy}>
                 保存资料
               </Button>
               {profileStatus && (
@@ -290,6 +301,7 @@ export function AccountSettingsPage() {
           <form className="mt-5 grid gap-4" onSubmit={changePassword}>
             <Input
               autoComplete="current-password"
+              disabled={passwordBusy}
               label="原密码"
               maxLength={1024}
               onChange={(event) => {
@@ -302,6 +314,7 @@ export function AccountSettingsPage() {
             />
             <Input
               autoComplete="new-password"
+              disabled={passwordBusy}
               label="新密码"
               maxLength={128}
               minLength={12}
@@ -315,6 +328,7 @@ export function AccountSettingsPage() {
             />
             <Input
               autoComplete="new-password"
+              disabled={passwordBusy}
               label="再次输入新密码"
               maxLength={128}
               minLength={12}
@@ -340,7 +354,7 @@ export function AccountSettingsPage() {
               <Button
                 type="submit"
                 loading={passwordBusy}
-                disabled={passwordBusy || retrySeconds > 0}
+                disabled={saving || passwordBusy || retrySeconds > 0}
               >
                 更改密码并退出设备
               </Button>

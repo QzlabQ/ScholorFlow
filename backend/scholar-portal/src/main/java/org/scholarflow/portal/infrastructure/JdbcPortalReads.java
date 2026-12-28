@@ -17,7 +17,7 @@ class JdbcPortalReads implements PortalReads {
             """
             SELECT jsonb_strip_nulls(jsonb_build_object(
               'portal_id',p.id,'claimed',p.owner_id IS NOT NULL,'version',p.version,
-              'display_text',nullif(p.display_text,''),'visible_count',
+              'display_text',nullif(btrim(p.display_text),''),'visible_count',
                 (SELECT count(*) FROM public_portal_item w WHERE w.portal_id=p.id),
               'updated_at',p.updated_at,
               'orcid_display_status',CASE WHEN nullif(btrim(s.orcid),'') IS NULL THEN 'missing'
@@ -63,13 +63,13 @@ class JdbcPortalReads implements PortalReads {
               'entity_type','achievement','achievement_id',w.id,'type',w.type,'title',w.title,
               'year',w.year,'record_version',w.record_version,'updated_at',w.updated_at,
               'review_status','reviewed','visibility','public','quality_flags',a.quality_flags,
-              'authors',coalesce((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+              'authors',coalesce((SELECT jsonb_agg(jsonb_build_object(
                 'raw_name',c.raw_name,'position_no',c.position_no,'roles',c.roles,
-                'scholar_id',CASE WHEN c.confirmed AND s.is_public THEN s.id END,
-                'portal_id',CASE WHEN c.confirmed AND s.is_public THEN sp.id END,
                 'institutions',coalesce((SELECT jsonb_agg(jsonb_build_object('id',i.id,'name',i.name) ORDER BY i.name,i.id)
                   FROM contribution_institution ci JOIN institution i ON i.id=ci.institution_id
-                  WHERE ci.contribution_id=c.id AND i.is_public),'[]'::jsonb)))
+                  WHERE ci.contribution_id=c.id AND i.is_public),'[]'::jsonb)) || jsonb_strip_nulls(jsonb_build_object(
+                'scholar_id',CASE WHEN c.confirmed AND s.is_public THEN s.id END,
+                'portal_id',CASE WHEN c.confirmed AND s.is_public THEN sp.id END))
                 ORDER BY c.position_no NULLS LAST,c.id)
                 FROM contribution c LEFT JOIN scholar s ON s.id=c.scholar_id
                 LEFT JOIN scholar_portal sp ON sp.scholar_id=s.id
@@ -168,7 +168,7 @@ class JdbcPortalReads implements PortalReads {
     }
 
     private JsonNode complete(String text) {
-        JsonNode node = mapper.readTree(text);
+        JsonNode node = PortalPublicText.sanitize(mapper.readTree(text));
         JsonNode sources =
                 node.has("scholar") ? node.path("scholar").path("sources") : node.path("sources");
         if (!sources.isArray() || sources.isEmpty()) throw new Incomplete();

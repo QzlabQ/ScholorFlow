@@ -35,8 +35,13 @@ async function viewer(portalId: string, signal: AbortSignal) {
         query: { applicant_only: true, page, page_size: 100 },
         signal,
       })
-      claim = data.items.find((item) => item.portal_id === portalId)
-      if (claim || !data.has_next) break
+      const active = data.items.find(
+        (item) =>
+          item.portal_id === portalId &&
+          ['draft', 'submitted', 'verifying', 'reviewing'].includes(item.state),
+      )
+      if (active) claim = active
+      if (active || !data.has_next) break
       page++
     }
     let owner = false

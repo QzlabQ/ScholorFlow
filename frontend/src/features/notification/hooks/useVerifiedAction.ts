@@ -20,7 +20,8 @@ export function useVerifiedAction(verify: () => Promise<boolean>) {
       if (!controller.signal.aborted) setError(errorText(error))
     } finally {
       active.current = null
-      if (!controller.signal.aborted) setPending(false)
+      // 回焦核验时 Activity 可能中断操作，恢复同一账号后仍要允许手动重试。
+      setPending(false)
     }
   }
 

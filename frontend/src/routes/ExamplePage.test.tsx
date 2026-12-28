@@ -4,12 +4,23 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createMockFetch } from '@/api/mock'
 import { AppRoutes } from './AppRoutes'
 
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
+beforeEach(() => {
+  const mock = createMockFetch('success')
+  vi.stubEnv('VITE_API_MOCK', undefined)
+  vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => {
+    const response = await mock(...args)
+    if (args[0] !== '/api/v1/sessions/current') return response
+    const body = await response.json()
+    body.account.roles = ['admin', 'researcher']
+    return Response.json(body, { headers: response.headers })
+  })
 })
 
-beforeEach(() => vi.stubGlobal('fetch', createMockFetch('success')))
+afterEach(() => {
+  cleanup()
+  vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
+})
 
 function CurrentLocation() {
   const location = useLocation()
@@ -26,6 +37,16 @@ function openPage(path = '/') {
     </MemoryRouter>,
   )
 }
+
+it('公开页与管理工作区提供明确的导航区域和当前页标记', async () => {
+  openPage()
+  expect(screen.getByRole('navigation', { name: '公开页面' })).toBeTruthy()
+  expect(screen.getByRole('link', { name: '成果检索' }).getAttribute('aria-current')).toBe('page')
+  fireEvent.click(await screen.findByRole('link', { name: '工作区' }))
+  expect(screen.getByRole('complementary', { name: '管理工作区' })).toBeTruthy()
+  expect(screen.getByRole('navigation', { name: '管理工作区导航' })).toBeTruthy()
+  expect(screen.getByRole('link', { name: '返回前台' })).toBeTruthy()
+})
 
 it('支持关键词检索、对象切换、分面筛选和条件变化回第一页', async () => {
   openPage()
@@ -46,7 +67,11 @@ it('支持关键词检索、对象切换、分面筛选和条件变化回第一�
 })
 
 it('提示并可重试服务故障，保留检索条件', async () => {
-  vi.stubGlobal('fetch', createMockFetch('unavailable'))
+  const unavailable = createMockFetch('unavailable')
+  const guest = createMockFetch('expired')
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) =>
+    url === '/api/v1/sessions/current' ? guest(url, init) : unavailable(url, init),
+  )
   openPage('/?q=图谱')
   await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('请求编号'))
   fireEvent.click(screen.getByRole('button', { name: '重试' }))
@@ -118,9 +143,9 @@ it.each([
   ['/admin/tasks', '采集任务'],
   ['/admin/review', '成果审核'],
   ['/admin/accounts', '账号管理'],
-])('工作区地址 %s 加载共享页面与可交互组件', (path, title) => {
+])('工作区地址 %s 加载共享页面与可交互组件', async (path, title) => {
   openPage(path)
-  expect(screen.getByRole('heading', { name: title })).toBeTruthy()
+  expect(await screen.findByRole('heading', { name: title })).toBeTruthy()
   expect(screen.getByRole('table')).toBeTruthy()
   expect(screen.getByRole('button', { name: '应用筛选' })).toBeTruthy()
 })
@@ -130,15 +155,15 @@ it.each([
   ['/Admin', '管理工作台'],
   ['/admin/tasks/', '采集任务'],
   ['/RESEARCHER/Works/?tab=1', '成果展示'],
-])('路由 %s 的标题与当前导航一致', (path, title) => {
+])('路由 %s 的标题与当前导航一致', async (path, title) => {
   openPage(path)
-  expect(screen.getByRole('heading', { name: title })).toBeTruthy()
+  expect(await screen.findByRole('heading', { name: title })).toBeTruthy()
   expect(screen.getByRole('link', { name: title, current: 'page' })).toBeTruthy()
 })
 
-it('从首页进入工作区，切换功能时清空筛选和页码', () => {
-  openPage('/?kind=论文')
-  fireEvent.click(screen.getByRole('link', { name: '管理工作区预览' }))
+it('从首页进入工作区，切换功能时清空筛选和页码', async () => {
+  openPage('/?type=paper')
+  fireEvent.click(await screen.findByRole('link', { name: '工作区' }))
   fireEvent.click(screen.getByRole('link', { name: '采集任务' }))
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'SF-2026' } })
   fireEvent.click(screen.getByRole('button', { name: '应用筛选' }))
@@ -150,9 +175,10 @@ it('从首页进入工作区，切换功能时清空筛选和页码', () => {
   expect(screen.getByText(/第 1 页/)).toBeTruthy()
 })
 
-it('个人工作区支持空结果、加载和重试，重试后保留本页筛选', () => {
+it('个人工作区支持空结果、加载和重试，重试后保留本页筛选', async () => {
   openPage()
-  fireEvent.click(screen.getByRole('link', { name: '个人工作区预览' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'researcher01' }))
+  fireEvent.click(screen.getByRole('link', { name: '个人工作区' }))
   fireEvent.change(screen.getByRole('textbox'), { target: { value: '不存在' } })
   fireEvent.click(screen.getByRole('button', { name: '应用筛选' }))
   expect(screen.getByText('当前条件下没有记录。')).toBeTruthy()

@@ -1,10 +1,13 @@
 import { lazy, Suspense } from 'react'
-import { Link, Route, Routes } from 'react-router'
-import { LoadingState } from '@/components/ui'
+import { createPath, Link, Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
+import { createAppClient } from '@/app/api'
+import { ErrorState, LoadingState } from '@/components/ui'
+import { AuthPage, SessionProvider, useSession } from '@/features/auth'
+import { PublicLayout } from '@/layouts/PublicLayout'
 import { ApiPreview } from './ApiPreview'
 import { PublicDetailPage } from './PublicDetailPage'
 import { PublicSearchPage } from './PublicSearchPage'
-import { workspacePages } from './workspacePages'
+import { canVisit, workspacePages, type WorkspacePage } from './workspacePages'
 import { WorkspacePreview } from './WorkspacePreview'
 
 const CorrectionsRoute = lazy(() => import('./CorrectionsRoute'))
@@ -15,47 +18,96 @@ const ScholarPortalPage = lazy(() =>
   })),
 )
 
+function Portal() {
+  const session = useSession()
+  return (
+    <Suspense fallback={<LoadingState label="正在加载学者门户" />}>
+      <ScholarPortalPage session={session} />
+    </Suspense>
+  )
+}
+
+function Workspace({ page }: { page?: WorkspacePage }) {
+  const location = useLocation()
+  const { loading, error, retry, account } = useSession()
+  if (loading) return <LoadingState label="正在确认登录状态" />
+  if (error)
+    return (
+      <PublicLayout authPage>
+        <main className="mx-auto max-w-md py-16">
+          <ErrorState message={error} onRetry={retry} />
+        </main>
+      </PublicLayout>
+    )
+  if (!account) return <Navigate replace to="/login" state={{ from: createPath(location) }} />
+  if (!page) {
+    const staff = account.roles.some((role) => role !== 'researcher')
+    return <Navigate replace to={staff ? '/admin' : '/researcher'} />
+  }
+  if (!canVisit(page, account)) {
+    return (
+      <PublicLayout>
+        <main className="shell py-16">
+          <h1 className="mb-4 text-xl font-bold">当前账号无权访问此页面</h1>
+          <Link to="/workspace" className="text-primary hover:underline">
+            进入我的工作区
+          </Link>
+        </main>
+      </PublicLayout>
+    )
+  }
+  return <WorkspacePreview key={page.to} page={page} />
+}
+
 export function AppRoutes() {
   return (
     <Routes>
-      <Route path="/" element={<PublicSearchPage />} />
       <Route
-        path="/statistics"
         element={
-          <Suspense fallback={<LoadingState label="正在加载成果统计" />}>
-            <StatisticsPage />
-          </Suspense>
+          <SessionProvider createClient={createAppClient}>
+            <Outlet />
+          </SessionProvider>
         }
-      />
-      <Route path="/achievements/:id" element={<PublicDetailPage kind="achievement" />} />
-      <Route path="/scholar-records/:id" element={<PublicDetailPage kind="scholar" />} />
-      <Route path="/institutions/:id" element={<PublicDetailPage kind="institution" />} />
-      <Route
-        path="/scholars/:portalId"
-        element={
-          <Suspense fallback={<LoadingState label="正在加载学者门户" />}>
-            <ScholarPortalPage />
-          </Suspense>
-        }
-      />
-      <Route
-        path="/corrections"
-        element={
-          <Suspense fallback={<LoadingState label="正在加载纠错与申诉" />}>
-            <CorrectionsRoute />
-          </Suspense>
-        }
-      />
+      >
+        <Route path="/" element={<PublicSearchPage />} />
+        <Route
+          path="/statistics"
+          element={
+            <Suspense fallback={<LoadingState label="正在加载成果统计" />}>
+              <StatisticsPage />
+            </Suspense>
+          }
+        />
+        <Route path="/achievements/:id" element={<PublicDetailPage kind="achievement" />} />
+        <Route path="/scholar-records/:id" element={<PublicDetailPage kind="scholar" />} />
+        <Route path="/institutions/:id" element={<PublicDetailPage kind="institution" />} />
+        <Route path="/scholars/:portalId" element={<Portal />} />
+        <Route
+          path="/corrections"
+          element={
+            <Suspense fallback={<LoadingState label="正在加载纠错与申诉" />}>
+              <CorrectionsRoute />
+            </Suspense>
+          }
+        />
+        <Route
+          element={
+            <PublicLayout authPage>
+              <Outlet />
+            </PublicLayout>
+          }
+        >
+          <Route path="/login" element={<AuthPage mode="login" />} />
+          <Route path="/register" element={<AuthPage mode="register" />} />
+        </Route>
+        <Route path="/workspace" element={<Workspace />} />
+        {workspacePages.map((page) => (
+          <Route key={page.to} path={page.to} element={<Workspace page={page} />} />
+        ))}
+      </Route>
       {import.meta.env.DEV && import.meta.env.VITE_API_MOCK && (
         <Route path="/dev/api" element={<ApiPreview />} />
       )}
-      {workspacePages.map((page) => (
-        <Route
-          key={page.to}
-          path={page.to}
-          element={<WorkspacePreview key={page.to} page={page} />}
-        />
-      ))}
       <Route
         path="*"
         element={

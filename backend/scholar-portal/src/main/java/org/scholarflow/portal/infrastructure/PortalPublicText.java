@@ -22,6 +22,8 @@ final class PortalPublicText {
     private static final Pattern PATENT_NUMBER =
             Pattern.compile(
                     "(?:[0-9]{12,14}(?:[.][0-9X])?|(?:CN|ZL)[0-9]{8,14}(?:[.][0-9X])?[A-Z]?)");
+    private static final Pattern DOI_NUMBER =
+            Pattern.compile("10[.][0-9]{4,9}/[-._;():+~,A-Za-z0-9]+");
     private static final Pattern PUBLIC_PATH = Pattern.compile("[A-Za-z0-9_./~():+,-]*");
     private static final Pattern PUBLIC_QUERY =
             Pattern.compile(
@@ -58,14 +60,22 @@ final class PortalPublicText {
                 ObjectNode byline = (ObjectNode) author;
                 clean(byline, "raw_name", "署名已隐藏");
                 institutions(byline.path("institutions"));
+                List<JsonNode> roles = new ArrayList<>();
+                byline.path("roles").forEach(roles::add);
+                ArrayNode safeRoles = byline.putArray("roles");
+                for (JsonNode role : roles) {
+                    String value = role.asString();
+                    if (!containsContact(value)) safeRoles.add(value);
+                }
             }
             List<JsonNode> codes = new ArrayList<>();
             object.path("identifiers").forEach(codes::add);
             ArrayNode safeCodes = object.putArray("identifiers");
             for (JsonNode code : codes) {
                 String value = code.asString();
-                if (!containsContact(value) || PATENT_NUMBER.matcher(value).matches())
-                    safeCodes.add(value);
+                if (!containsContact(value)
+                        || PATENT_NUMBER.matcher(value).matches()
+                        || DOI_NUMBER.matcher(value).matches()) safeCodes.add(value);
             }
             sources(object);
         }

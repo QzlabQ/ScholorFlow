@@ -267,8 +267,9 @@ class PortalReadsIT {
                     .params(work, first[0], work, second[0])
                     .update();
             worker.sql(
-                            "INSERT INTO contribution(achievement_id,raw_name,position_no,confirmed)"
-                                    + " VALUES (?,'010-12345678',NULL,false)")
+                            "INSERT INTO contribution(achievement_id,raw_name,position_no,roles,confirmed)"
+                                    + " VALUES (?,'010-12345678',NULL,"
+                                    + "ARRAY['第一作者','author@example.org','010-12345678'],false)")
                     .param(work)
                     .update();
             connection.commit();
@@ -287,6 +288,9 @@ class PortalReadsIT {
         assertThat(unknownByline.has("position_no")).isTrue();
         assertThat(unknownByline.path("position_no").isNull()).isTrue();
         assertThat(unknownByline.path("raw_name").asString()).isEqualTo("署名已隐藏");
+        assertThat(unknownByline.path("roles").size()).isOne();
+        assertThat(unknownByline.path("roles").get(0).asString()).isEqualTo("第一作者");
+        assertThat(firstWorks.toString()).doesNotContain("author@example.org", "010-12345678");
         assertThat(
                         firstWorks
                                 .path("items")
@@ -378,5 +382,63 @@ class PortalReadsIT {
                         .get(0);
         assertThat(work.path("identifiers").size()).isZero();
         assertThat(work.toString()).doesNotContain("010-12345678");
+    }
+
+    @Test
+    void standardDoiIdentifiersRemainPublic() throws Exception {
+        UUID[] ids = portal(true);
+        String[] dois = {
+            "10.1145/3442188.3445922", "10.4230/dblp.xml.2024-11-04", "10.1038/s41586-024-01234-5"
+        };
+        UUID[] works = new UUID[dois.length];
+        UUID[] sourceRecords = new UUID[dois.length];
+        for (int i = 0; i < dois.length; i++) sourceRecords[i] = record();
+        try (var connection = database.openConnection(RoleDatabase.Role.WORKER)) {
+            connection.setAutoCommit(false);
+            var worker = JdbcClient.create(new SingleConnectionDataSource(connection, true));
+            worker.sql(
+                            "SELECT set_config('sf.request_id',gen_random_uuid()::text,true),"
+                                    + "set_config('sf.system_actor','fixture',true),"
+                                    + "set_config('sf.reason','fixture',true)")
+                    .query((rs, n) -> true)
+                    .single();
+            for (int i = 0; i < dois.length; i++) {
+                String doi = dois[i];
+                UUID work =
+                        worker.sql(
+                                        "INSERT INTO achievement(type,title,title_normalized,year,"
+                                                + "primary_source_id,review_status,visibility) "
+                                                + "VALUES ('paper',?,?,2025,?,'reviewed','public') RETURNING id")
+                                .params(doi, doi, sourceRecords[i])
+                                .query(UUID.class)
+                                .single();
+                worker.sql("INSERT INTO paper(achievement_id,doi) VALUES (?,?)")
+                        .params(work, doi)
+                        .update();
+                worker.sql("INSERT INTO achievement_source(achievement_id,record_id) VALUES (?,?)")
+                        .params(work, sourceRecords[i])
+                        .update();
+                works[i] = work;
+            }
+            connection.commit();
+        }
+        for (UUID work : works)
+            web.sql(
+                            "INSERT INTO portal_item(portal_id,achievement_id,visibility) "
+                                    + "VALUES (?,?,'public')")
+                    .params(ids[1], work)
+                    .update();
+        JsonNode items =
+                read(
+                                get(
+                                        "https://localhost:443/api/v1/portals/"
+                                                + ids[1]
+                                                + "/achievements"),
+                                null,
+                                200)
+                        .path("items");
+        assertThat(items.size()).isEqualTo(dois.length);
+        for (String doi : dois)
+            assertThat(items.toString()).contains("\"identifiers\":[\"" + doi + "\"]");
     }
 }

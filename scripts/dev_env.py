@@ -370,13 +370,44 @@ def doctor(root: Path = ROOT, process_env: dict[str, str] | None = None) -> int:
     return 0 if all(check.ok for check in checks) else 1
 
 
+def project_python(root: Path) -> Path:
+    return root / ".local/venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def install_dependencies(root: Path) -> None:
+    # 依赖安装脚本无需读取数据库、对象存储或登录配置。
+    env = {name: value for name, value in os.environ.items()
+           if not name.upper().startswith(("SF_", "SPRING_", "FLYWAY_", "PG"))}
+    python = project_python(root)
+    if not python.is_file():
+        subprocess.run([sys.executable, "-m", "venv", root / ".local/venv"], env=env, check=True)
+    subprocess.run([python, "-m", "pip", "install", "--disable-pip-version-check",
+                    "-r", root / "docs/构件设计/接口设计/requirements.txt",
+                    "-r", root / "scripts/data/requirements.txt"], cwd=root, env=env, check=True)
+    npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
+    if not npm:
+        raise ConfigError("npm is required")
+    subprocess.run([npm, "ci", "--engine-strict", "--no-audit", "--no-fund"],
+                   cwd=root / "frontend", env=env, check=True)
+    backend = root / "backend"
+    wrapper = backend / ("mvnw.cmd" if os.name == "nt" else "mvnw")
+    subprocess.run([str(wrapper), "-B", "-ntp", "-DskipTests", "test-compile"],
+                   cwd=backend, env=env, check=True)
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Check or initialize the ScholarFlow local environment.")
-    parser.add_argument("command", choices=("doctor", "init", "search-init", "migrate", "seed"))
+    parser = argparse.ArgumentParser(description="Manage the local ScholarFlow environment.")
+    parser.add_argument("command", choices=("doctor", "init", "search-init", "migrate", "seed",
+                                         "up", "web", "worker", "frontend", "start", "logs", "stop", "reset"))
+    parser.add_argument("--config-only", action="store_true", help="init: skip dependency installation")
     args = sys.argv[1:] if argv is None else argv
     if args[:1] == ["seed"]:
-        return subprocess.call([sys.executable, ROOT / "scripts/data/seed.py", *args[1:]])
-    arguments = parser.parse_args(argv)
+        python = project_python(ROOT)
+        return subprocess.call([python if python.is_file() else sys.executable,
+                                ROOT / "scripts/data/seed.py", *args[1:]])
+    arguments = parser.parse_args(args)
+    if arguments.config_only and arguments.command != "init":
+        parser.error("--config-only is only valid with init")
 
     try:
         if arguments.command == "init":
@@ -388,6 +419,8 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print("Kept existing .env.local unchanged.")
             print(f"Prepared {len(LOCAL_DIRECTORIES)} local data and log directories.")
+            if not arguments.config_only:
+                install_dependencies(ROOT)
             missing = missing_required(load_config(LOCAL_ENV_PATH))
             if missing:
                 print("Configure required variables: " + ", ".join(missing))
@@ -412,9 +445,16 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             print("Local search indices and aliases are ready.")
             return 0
-        return doctor()
-    except (ConfigError, OSError) as error:
-        print(f"[FAIL] Initialization: {error}", file=sys.stderr)
+        if arguments.command == "doctor":
+            return doctor()
+        from dev_runtime import manage
+        manage(arguments.command, load_config(LOCAL_ENV_PATH))
+        return 0
+    except (ConfigError, ValueError) as error:
+        print(f"[FAIL] {error}", file=sys.stderr)
+        return 1
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"[FAIL] {arguments.command}: {type(error).__name__}", file=sys.stderr)
         return 1
 
 

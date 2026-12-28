@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { ApiError } from '@/api/client'
+import type { components } from '@/api/generated/schema'
 import { createAppClient } from '@/app/api'
 import { ErrorState, LoadingState } from '@/components/ui'
 import { PublicLayout } from '@/layouts/PublicLayout'
@@ -14,8 +15,14 @@ import {
   type WorkType,
 } from './portal'
 
-const api = createAppClient()
-const identityApi = createAppClient()
+type PortalSession = {
+  api: ReturnType<typeof createAppClient>
+  account: components['schemas']['Account'] | null
+  checking: boolean
+  error: string | null
+  retry: () => void
+}
+
 const pageSize = 20
 
 function message(error: unknown) {
@@ -24,10 +31,13 @@ function message(error: unknown) {
     : '暂时无法读取资料。'
 }
 
-async function viewer(portalId: string, signal: AbortSignal) {
+async function viewer(
+  identityApi: PortalSession['api'],
+  portalId: string,
+  account: components['schemas']['Account'],
+  signal: AbortSignal,
+) {
   try {
-    const { data: session } = await identityApi.get('/sessions/current', { signal })
-    if (!(Date.parse(session.expires_at) > Date.now())) throw new Error('会话已到期')
     let claim: Claim | undefined
     let page = 1
     for (;;) {
@@ -35,6 +45,8 @@ async function viewer(portalId: string, signal: AbortSignal) {
         query: { applicant_only: true, page, page_size: 100 },
         signal,
       })
+      if (data.items.some((item) => item.applicant_id !== account.account_id))
+        throw new Error('申请人与当前账号不符')
       const active = data.items.find(
         (item) =>
           item.portal_id === portalId &&
@@ -45,7 +57,7 @@ async function viewer(portalId: string, signal: AbortSignal) {
       page++
     }
     let owner = false
-    if (session.account.managed_portal_id === portalId) {
+    if (account.managed_portal_id === portalId) {
       try {
         await identityApi.get('/portals/{portal_id}/settings', {
           path: { portal_id: portalId },
@@ -58,14 +70,14 @@ async function viewer(portalId: string, signal: AbortSignal) {
       }
     }
     return { claim, owner, uncertain: false }
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 401 && error.code === 'UNAUTHENTICATED')
-      return { claim: undefined, owner: false, uncertain: false }
+  } catch {
     return { claim: undefined, owner: false, uncertain: true }
   }
 }
 
-export function ScholarPortalPage() {
+export function ScholarPortalPage({ session }: { session: PortalSession }) {
+  const [api] = useState(() => createAppClient())
+  const { api: identityApi, account, checking, error } = session
   const { portalId } = useParams()
   const [params, setParams] = useSearchParams()
   const type = tabs.find((tab) => tab.key === params.get('type'))?.key ?? 'all'
@@ -73,6 +85,9 @@ export function ScholarPortalPage() {
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1
   const [revision, setRevision] = useState(0)
   const portalKey = `${portalId}:${revision}`
+  // 公开资料可在回焦时直接刷新，私人申请只在会话核实完成后读取。
+  const [identityRevision, setIdentityRevision] = useState(0)
+  const identityKey = `${portalId}:${identityRevision}`
   const worksKey = `${portalKey}:${type}:${page}`
   const [portalResult, setPortalResult] = useState<{ key: string; data?: Portal; error?: string }>()
   const [worksResult, setWorksResult] = useState<{
@@ -90,7 +105,13 @@ export function ScholarPortalPage() {
   const portalError = portalResult?.key === portalKey ? portalResult.error : undefined
   const works = worksResult?.key === worksKey ? worksResult.data : undefined
   const worksError = worksResult?.key === worksKey ? worksResult.error : undefined
-  const identity = identityResult?.key === portalKey ? identityResult : undefined
+  const identity = checking
+    ? undefined
+    : !account
+      ? { claim: undefined, owner: false, uncertain: !!error }
+      : identityResult?.key === identityKey
+        ? identityResult
+        : undefined
 
   useEffect(() => {
     const refresh = () => {
@@ -120,11 +141,17 @@ export function ScholarPortalPage() {
       .catch((error: unknown) => {
         if (!controller.signal.aborted) setPortalResult({ key: portalKey, error: message(error) })
       })
-    void viewer(portalId, controller.signal).then((result) => {
-      if (!controller.signal.aborted) setIdentityResult({ key: portalKey, ...result })
+    return () => controller.abort()
+  }, [api, portalId, portalKey])
+
+  useEffect(() => {
+    if (!portalId || !uuid.test(portalId) || !account || checking) return
+    const controller = new AbortController()
+    void viewer(identityApi, portalId, account, controller.signal).then((result) => {
+      if (!controller.signal.aborted) setIdentityResult({ key: identityKey, ...result })
     })
     return () => controller.abort()
-  }, [portalId, portalKey])
+  }, [identityApi, portalId, identityKey, account, checking])
 
   useEffect(() => {
     if (!portalId || !uuid.test(portalId)) return
@@ -142,7 +169,7 @@ export function ScholarPortalPage() {
         if (!controller.signal.aborted) setWorksResult({ key: worksKey, error: message(error) })
       })
     return () => controller.abort()
-  }, [portalId, type, page, worksKey])
+  }, [api, portalId, type, page, worksKey])
 
   function navigate(nextType: 'all' | WorkType, nextPage: number) {
     setParams(
@@ -200,7 +227,9 @@ export function ScholarPortalPage() {
                   {identity?.uncertain && (
                     <button
                       className="mt-3 block text-primary underline"
-                      onClick={() => setRevision((value) => value + 1)}
+                      onClick={
+                        error ? session.retry : () => setIdentityRevision((value) => value + 1)
+                      }
                     >
                       重试身份核实
                     </button>

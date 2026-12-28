@@ -50,7 +50,7 @@ function open(scenario = 'normal') {
     if (url === '/api/v1/sessions/current' && scenario !== 'denied') {
       const response = await mock(url, init)
       const body = await response.json()
-      body.account.roles = ['admin']
+      body.account.roles = [scenario === 'reviewer' ? 'reviewer' : 'admin']
       return Response.json(body, { headers: response.headers })
     }
     if (!url.startsWith('/api/v1/corrections')) return mock(url, init)
@@ -247,4 +247,10 @@ it('草案响应丢失后重新核对申请，明确提示并仅沿用原键恢�
   await screen.findByText('已存草案 · 版本 4')
   expect(keys[0]).toBeTruthy()
   expect(keys).toEqual([keys[0], keys[0]])
+})
+
+it('认领审核权限不授予管理员纠错队列的访问权', async () => {
+  const { queries } = open('reviewer')
+  await screen.findByText('当前账号无权访问此页面')
+  expect(queries).toEqual([])
 })

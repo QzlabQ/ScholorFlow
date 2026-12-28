@@ -52,7 +52,7 @@ it('展示成果作者顺序、出处和公开资料关联，并保留检索条�
 })
 
 it('缺失或受保护字段显示说明，关联机构可继续查看', async () => {
-  openPage('/scholars/00000000-0000-4000-8000-000000000012')
+  openPage('/scholar-records/00000000-0000-4000-8000-000000000012')
   await waitFor(() => expect(screen.getByRole('heading', { name: '陈之远' })).toBeTruthy())
   expect(screen.getAllByText('未公开或未提供').length).toBeGreaterThan(0)
   expect(screen.queryByRole('heading', { name: '个人门户' })).toBeNull()
@@ -69,8 +69,11 @@ it('机构详情可进入上级机构并检索本机构成果', async () => {
 })
 
 it('学者详情提供该学者的公开成果检索入口', async () => {
-  openPage('/scholars/00000000-0000-4000-8000-000000000011')
+  openPage('/scholar-records/00000000-0000-4000-8000-000000000011')
   await waitFor(() => expect(screen.getByRole('heading', { name: '林晓宁' })).toBeTruthy())
+  expect(screen.getByRole('link', { name: '查看个人门户' }).getAttribute('href')).toBe(
+    '/scholars/00000000-0000-4000-8000-000000000031',
+  )
   fireEvent.click(screen.getByRole('link', { name: '检索该学者的公开成果' }))
   await waitFor(() => expect(screen.getByRole('search')).toBeTruthy())
   await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(2))

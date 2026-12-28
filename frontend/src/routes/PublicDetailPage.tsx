@@ -197,7 +197,7 @@ function WorkView({
                     <Link
                       className="text-primary hover:underline"
                       state={returnState}
-                      to={`/scholars/${author.scholar_id}${search}`}
+                      to={`/scholar-records/${author.scholar_id}${search}`}
                     >
                       {author.raw_name}
                     </Link>
@@ -343,6 +343,14 @@ function ScholarView({
           <span className="detail-badge detail-badge-success">已核实</span>
         </div>
         <h1 className="detail-title">{scholar.name}</h1>
+        {scholar.portal_id && (
+          <Link
+            className="mt-3 inline-block text-primary hover:underline"
+            to={`/scholars/${scholar.portal_id}`}
+          >
+            查看个人门户
+          </Link>
+        )}
         <section className="detail-section">
           <h2>公开资料</h2>
           <dl className="detail-list">

@@ -217,14 +217,14 @@ class JdbcRevisionStore implements RevisionStore {
             jdbc.sql("UPDATE contribution_institution SET institution_id=? WHERE contribution_id=?")
                     .params(institution, contribution)
                     .update();
+            // 多位作者可能共用同一机构。仅移除已无人署名的旧单位，新单位在下面统一去重。
             jdbc.sql(
                             """
-                UPDATE achievement_institution SET institution_id=:next
+                DELETE FROM achievement_institution
                 WHERE achievement_id=:work AND institution_id=:old AND NOT EXISTS(
                     SELECT FROM contribution c JOIN contribution_institution ci ON ci.contribution_id=c.id
                     WHERE c.achievement_id=:work AND ci.institution_id=:old)
                 """)
-                    .param("next", institution)
                     .param("old", old)
                     .param("work", work)
                     .update();

@@ -744,6 +744,89 @@ class CorrectionsIT {
         }
     }
 
+    @Test
+    void t19InstitutionChangeKeepsExactlyTheAffiliationsStillInUse(@TempDir Path storage)
+            throws Exception {
+        try (var database = new RoleDatabase();
+                var app = database.start(WebApplication.class, storage, RoleDatabase.Role.WEB)) {
+            var setup = prepareCase(database, app);
+            var jdbc = setup.jdbc();
+            UUID work = setup.work();
+            UUID a = addInstitution(jdbc, "甲大学");
+            UUID b = addInstitution(jdbc, "乙大学");
+            UUID first = addByline(jdbc, work, a, "作者甲");
+            UUID second = addByline(jdbc, work, b, "作者乙");
+
+            // 两位作者都属于乙大学时，成果只应关联一次乙大学。
+            String path = submitCase(jdbc, setup.reporter(), "contribution", first, 1);
+            assertThat(process(setup.admin(), path, 1, draft(1, "institution_id", b.toString())))
+                    .isEqualTo(200);
+            assertThat(
+                            jdbc.sql(
+                                            "SELECT institution_id FROM achievement_institution WHERE achievement_id=?")
+                                    .param(work)
+                                    .query(UUID.class)
+                                    .list())
+                    .containsExactly(b);
+            assertThat(
+                            jdbc.sql(
+                                            "SELECT contribution_id FROM contribution_institution WHERE institution_id=?")
+                                    .param(b)
+                                    .query(UUID.class)
+                                    .list())
+                    .containsExactlyInAnyOrder(first, second);
+
+            // 第一位作者改回甲大学，第二位作者仍在乙大学，成果应同时计入两家机构。
+            String back = submitCase(jdbc, setup.reporter(), "contribution", first, 2);
+            assertThat(process(setup.admin(), back, 2, draft(2, "institution_id", a.toString())))
+                    .isEqualTo(200);
+            assertThat(
+                            jdbc.sql(
+                                            "SELECT institution_id FROM achievement_institution WHERE achievement_id=?")
+                                    .param(work)
+                                    .query(UUID.class)
+                                    .list())
+                    .containsExactlyInAnyOrder(a, b);
+            assertThat(
+                            jdbc.sql(
+                                            "SELECT institution_id FROM contribution_institution WHERE contribution_id=?")
+                                    .param(second)
+                                    .query(UUID.class)
+                                    .single())
+                    .isEqualTo(b);
+            assertThat(
+                            jdbc.sql("SELECT record_version FROM achievement WHERE id=?")
+                                    .param(work)
+                                    .query(Long.class)
+                                    .single())
+                    .isEqualTo(3);
+        }
+    }
+
+    private UUID addInstitution(JdbcClient jdbc, String name) {
+        return jdbc.sql("INSERT INTO institution(name,is_public) VALUES (?,true) RETURNING id")
+                .param(name)
+                .query(UUID.class)
+                .single();
+    }
+
+    private UUID addByline(JdbcClient jdbc, UUID work, UUID institution, String name) {
+        UUID id =
+                jdbc.sql(
+                                "INSERT INTO contribution(achievement_id,raw_name) VALUES (?,?) RETURNING id")
+                        .params(work, name)
+                        .query(UUID.class)
+                        .single();
+        jdbc.sql(
+                        "INSERT INTO contribution_institution(contribution_id,institution_id) VALUES (?,?)")
+                .params(id, institution)
+                .update();
+        jdbc.sql("INSERT INTO achievement_institution(achievement_id,institution_id) VALUES (?,?)")
+                .params(work, institution)
+                .update();
+        return id;
+    }
+
     private int process(Client admin, String path, long version, Map<String, Object> proposal)
             throws Exception {
         assertThat(

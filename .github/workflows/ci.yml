@@ -126,7 +126,7 @@ jobs:
           fi
           echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
           python -m pip install psycopg2-binary==2.9.11
-          python -m unittest -v test_migrate test_backend_coverage
+          python -m unittest -v test_migrate test_backend_coverage test_dev_env test_dev_runtime
 
       - name: Check formatting, compile and run JUnit and integration tests
         if: steps.scope.outputs.skip != 'true'

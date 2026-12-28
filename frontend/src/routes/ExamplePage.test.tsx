@@ -54,6 +54,19 @@ it('提示并可重试服务故障，保留检索条件', async () => {
   expect(screen.getByDisplayValue('图谱')).toBeTruthy()
 })
 
+it('领域分组只统计当前结果中的领域，类型筛选和空结果都正确', async () => {
+  openPage('/?type=project')
+  await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(1))
+  expect(screen.getByText('数字人文')).toBeTruthy()
+  expect(screen.queryByText('计算机与信息科学')).toBeNull()
+
+  cleanup()
+  openPage('/?q=没有匹配项')
+  await waitFor(() => expect(screen.getByText(/没有匹配项/)).toBeTruthy())
+  expect(screen.queryByText('数字人文')).toBeNull()
+  expect(screen.queryByText('计算机与信息科学')).toBeNull()
+})
+
 it('年份范围无效时不发送检索，并允许更正后查询', async () => {
   openPage('/?year_from=2026&year_to=2020')
   expect(screen.getByRole('alert').textContent).toContain('起始年不晚于结束年')

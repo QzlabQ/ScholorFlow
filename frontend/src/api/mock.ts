@@ -367,8 +367,16 @@ export function createMockFetch(scenario: MockScenario): typeof fetch {
             ).length,
           })),
           domain_id: [
-            { key: '00000000-0000-4000-8000-000000000041', label: '计算机与信息科学', count: 1 },
-            { key: '00000000-0000-4000-8000-000000000042', label: '数字人文', count: 1 },
+            ...visibleWorks
+              .reduce((buckets, item) => {
+                for (const domain of item.domains) {
+                  const bucket = buckets.get(domain.id)
+                  if (bucket) bucket.count += 1
+                  else buckets.set(domain.id, { key: domain.id, label: domain.name, count: 1 })
+                }
+                return buckets
+              }, new Map<string, { key: string; label: string; count: number }>())
+              .values(),
           ],
         },
         snapshot_token: snapshot,

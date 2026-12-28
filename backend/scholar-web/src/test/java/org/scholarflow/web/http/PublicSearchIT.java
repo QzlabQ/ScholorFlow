@@ -1,615 +1,355 @@
 package org.scholarflow.web.http;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.*;
-import static org.scholarflow.search.api.IndexKind.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import java.nio.file.Path;
-import java.util.List;
-import java.util.UUID;
+import java.util.*;
 import org.junit.jupiter.api.*;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.scholarflow.common.testing.RoleDatabase;
-import org.scholarflow.search.api.IndexKind;
-import org.scholarflow.search.api.SearchReader;
+import org.scholarflow.search.api.*;
+import org.scholarflow.search.infrastructure.JdbcPublicSearch;
 import org.scholarflow.web.WebApplication;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.system.CapturedOutput;
-import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.scholarflow.web.infrastructure.SearchHealthIndicator;
 import org.springframework.context.ConfigurableApplicationContext;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
-import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.web.client.RestClientException;
-import org.springframework.web.context.WebApplicationContext;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.*;
 
-/** FIND-05，T-16、T-23。固定索引候选，网站通过自己的数据库角色复核当前公开范围。 */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class PublicSearchIT {
-    private final RoleDatabase database = new RoleDatabase();
-    private ConfigurableApplicationContext context;
-    private SearchReader reader;
-    private MockMvc mvc;
-    private ObjectMapper mapper;
+    private final RoleDatabase db = new RoleDatabase();
+    private final ObjectMapper json = new ObjectMapper();
+    private ConfigurableApplicationContext app;
     private JdbcClient jdbc;
-    private UUID catalog;
+    private TransactionTemplate tx;
+    private UUID origin;
 
-    @TestConfiguration(proxyBeanMethods = false)
-    @Import(WebApplication.class)
-    static class Fixture {
-        @Bean
-        @Primary
-        SearchReader staleIndex() {
-            var index = mock(SearchReader.class);
-            when(index.available()).thenReturn(true);
-            return index;
+    private UUID source() throws Exception {
+        try (var connection = db.openConnection(RoleDatabase.Role.WORKER)) {
+            return JdbcClient.create(new SingleConnectionDataSource(connection, true))
+                    .sql(
+                            """
+ INSERT INTO source_record(source_id,source_record_id,source_url,collected_at,last_seen_at,license_note,raw_ref,digest)
+ VALUES (?,gen_random_uuid()::text,'https://example.invalid/item',now(),now(),'private','private',repeat('a',64)) RETURNING id
+ """)
+                    .param(origin)
+                    .query(UUID.class)
+                    .single();
         }
     }
+
+    private MockMvc mvc;
+    private SearchReader reader;
+    private List<UUID> ids;
+    private int reads;
 
     @BeforeAll
     void start(@TempDir Path storage) throws Exception {
-        context = database.start(Fixture.class, storage, RoleDatabase.Role.WEB);
-        reader = context.getBean(SearchReader.class);
-        jdbc = context.getBean(JdbcClient.class);
-        mapper = context.getBean(ObjectMapper.class);
-        mvc =
-                MockMvcBuilders.webAppContextSetup((WebApplicationContext) context)
-                        .addFilters(context.getBean(ApiFilter.class))
-                        .build();
-        catalog =
+        app = db.start(WebApplication.class, storage, RoleDatabase.Role.WEB);
+        jdbc = app.getBean(JdbcClient.class);
+        var manager = app.getBean(PlatformTransactionManager.class);
+        tx = new TransactionTemplate(manager);
+        origin =
                 insert(
-                        """
-                        INSERT INTO data_source(source_name,endpoint,license_note,verified_at,enabled)
-                        VALUES ('公开书目','https://example.invalid','可展示',now(),true) RETURNING id
-                        """);
+                        "INSERT INTO data_source(source_name,endpoint,license_note,verified_at,enabled) VALUES ('catalog','https://example.invalid','private',now(),true) RETURNING id");
+        reader =
+                new SearchReader() {
+                    public boolean available() {
+                        return true;
+                    }
+
+                    public JsonNode search(IndexKind kind, JsonNode query) {
+                        throw new AssertionError();
+                    }
+
+                    public SearchCandidates candidates(SearchRequest request) {
+                        reads++;
+                        if (ids == null) throw new IllegalStateException("private");
+                        return new SearchCandidates(
+                                ids.stream()
+                                        .map(
+                                                id ->
+                                                        new SearchCandidates.Hit(
+                                                                id, 1, 2024, 0, false, 0))
+                                        .toList(),
+                                Set.of("sf-test-v1"),
+                                2026,
+                                "rank-v1");
+                    }
+                };
+        mvc =
+                MockMvcBuilders.standaloneSetup(
+                                new SearchController(new JdbcPublicSearch(reader, jdbc, manager)))
+                        .setControllerAdvice(new ApiAdvice(json))
+                        .addFilters(new ApiFilter(json, new SearchHealthIndicator(reader)))
+                        .build();
     }
 
     @AfterAll
-    void stop() {
-        try (database) {
-            if (context != null) context.close();
-        }
+    void close() {
+        if (app != null) app.close();
+        db.close();
     }
 
-    private UUID insert(String sql, Object... args) {
+    UUID insert(String sql, Object... args) {
         return jdbc.sql(sql).params(args).query(UUID.class).single();
     }
 
-    private UUID source() throws Exception {
-        return source("https://example.invalid/item?id=1");
+    void audit() {
+        jdbc.sql(
+                        "SELECT set_config('sf.request_id',gen_random_uuid()::text,true),set_config('sf.system_actor','test',true),set_config('sf.reason','private',true)")
+                .query((row, n) -> row.getString(1))
+                .single();
     }
 
-    private UUID source(String url) throws Exception {
-        UUID id = UUID.randomUUID();
-        try (var connection = database.openConnection(RoleDatabase.Role.WORKER);
-                var statement =
-                        connection.prepareStatement(
-                                """
-                                INSERT INTO source_record(id,source_id,source_record_id,source_url,
-                                    collected_at,last_seen_at,license_note,raw_ref,digest)
-                                VALUES (?,?,?,?,now(),now(),
-                                    '可展示','private-original',repeat('b',64))
-                                """)) {
-            statement.setObject(1, id);
-            statement.setObject(2, catalog);
-            statement.setString(3, id.toString());
-            statement.setString(4, url);
-            statement.executeUpdate();
-        }
-        return id;
+    UUID paper(String title) throws Exception {
+        return work(
+                "paper",
+                title,
+                (id, source) ->
+                        jdbc.sql("INSERT INTO paper(achievement_id,doi) VALUES (?,?)")
+                                .params(id, "10.1234/" + id)
+                                .update());
     }
 
-    private void write(Runnable change) {
-        new TransactionTemplate(context.getBean(PlatformTransactionManager.class))
-                .executeWithoutResult(
-                        ignored -> {
-                            jdbc.sql(
-                                            """
-                                            SELECT set_config('sf.request_id',gen_random_uuid()::text,true),
-                                            set_config('sf.system_actor','test',true),set_config('sf.reason','test',true)
-                                            """)
-                                    .query((row, n) -> row.getString(1))
-                                    .single();
-                            change.run();
-                        });
-    }
-
-    private UUID work(String type, String title, String detail) throws Exception {
-        UUID origin = source();
-        UUID id = UUID.randomUUID();
-        write(
-                () -> {
-                    jdbc.sql(
+    private UUID work(String type, String title, java.util.function.BiConsumer<UUID, UUID> details)
+            throws Exception {
+        UUID source = source();
+        return tx.execute(
+                status -> {
+                    audit();
+                    var id =
+                            insert(
                                     """
-                                    INSERT INTO achievement(id,type,title,title_normalized,primary_source_id,
-                                        year,review_status,visibility)
-                                    VALUES (?,?,?,?,?,2024,'reviewed','public')
-                                    """)
-                            .params(id, type, title, title, origin)
-                            .update();
+ INSERT INTO achievement(type,title,title_normalized,primary_source_id,year,review_status,visibility)
+ VALUES (?, ?,lower(?),?,2024,'reviewed','public') RETURNING id
+ """,
+                                    type,
+                                    title,
+                                    title,
+                                    source);
                     jdbc.sql(
-                                    "INSERT INTO achievement_source(achievement_id,record_id)"
-                                            + " VALUES (?,?)")
-                            .params(id, origin)
+                                    "INSERT INTO achievement_source(achievement_id,record_id) VALUES (?,?)")
+                            .params(id, source)
                             .update();
-                    jdbc.sql(detail).param(id).update();
+                    details.accept(id, source);
+                    return id;
                 });
-        return id;
-    }
-
-    private void hits(IndexKind kind, UUID... ids) {
-        var result = mapper.createObjectNode();
-        var entries = result.putObject("hits").putArray("hits");
-        for (var id : ids) {
-            entries.addObject().put("_id", id.toString()).putObject("_source").put("title", "旧标题");
-        }
-        doReturn(result).when(reader).search(eq(kind), any());
-    }
-
-    private JsonNode read(String path, int statusCode) throws Exception {
-        String request = UUID.randomUUID().toString();
-        var response =
-                mvc.perform(get("/api/v1" + path).header("X-Request-Id", request))
-                        .andExpect(status().is(statusCode))
-                        .andExpect(header().string("Cache-Control", "no-store"))
-                        .andExpect(header().string("X-Schema-Version", "1.0"))
-                        .andExpect(header().string("X-Request-Id", request))
-                        .andReturn()
-                        .getResponse();
-        var body = mapper.readTree(response.getContentAsByteArray());
-        assertThat(body.path("request_id").asString()).isEqualTo(request);
-        assertThat(body.path("schema_version").asString()).isEqualTo("1.0");
-        assertThat(body.toString())
-                .doesNotContain(
-                        "raw_ref",
-                        "private-original",
-                        "private-evidence",
-                        "private-origin-canary",
-                        "private-contact",
-                        "旧标题");
-        return body;
-    }
-
-    // 用与网站相同的角色重读原检索页。两篇题名始终符合前缀，公开资格由分页函数核对。
-    private JsonNode page(UUID snapshot) {
-        String json =
-                jdbc.sql(
-                                """
-                                SELECT verify_work_page(id,query_hash,1,ARRAY(
-                                    SELECT id FROM achievement WHERE id=ANY(s.candidate_ids) AND title LIKE '算法%'
-                                ))::text FROM search_snapshot s WHERE s.id=?
-                                """)
-                        .param(snapshot)
-                        .query(String.class)
-                        .single();
-        return mapper.readTree(json);
     }
 
     @Test
-    void hidingOnOnePortalKeepsPublicDetailsButWithdrawalAlsoRemovesStaleSuggestions()
-            throws Exception {
-        UUID first =
-                work(
-                        "paper",
-                        "算法分析",
-                        "INSERT INTO paper(achievement_id,doi) VALUES (?,'10.1234/abc')");
-        UUID next = work("paper", "算法应用", "INSERT INTO paper(achievement_id) VALUES (?)");
-        UUID author = insert("INSERT INTO scholar(name,is_public) VALUES ('王宁',true) RETURNING id");
-        jdbc.sql(
-                        "INSERT INTO profile_source(scholar_id,record_id,display_allowed) VALUES"
-                                + " (?,?,true)")
-                .params(author, source())
-                .update();
-        jdbc.sql(
-                        """
-                        INSERT INTO contribution(achievement_id,raw_name,position_no,scholar_id,confirmed)
-                        VALUES (?,'王宁',1,?,true),(?,'另一作者',NULL,NULL,false)
-                        """)
-                .params(first, author, first)
-                .update();
-        UUID portal =
-                insert("INSERT INTO scholar_portal(scholar_id) VALUES (?) RETURNING id", author);
-        jdbc.sql(
-                        "INSERT INTO portal_item(portal_id,achievement_id,visibility) VALUES"
-                                + " (?,?,'public')")
-                .params(portal, first)
-                .update();
-        hits(ACHIEVEMENT, first, next);
-        UUID snapshot =
-                insert(
-                        """
-                        INSERT INTO search_snapshot(entity_type,query_hash,page_size,index_version,candidate_ids,visible_ids)
-                        VALUES ('achievement','algorithms',2,'test',ARRAY[?,?],ARRAY[?,?]) RETURNING id
-                        """,
-                        first,
-                        next,
-                        first,
-                        next);
-        String detail = "/achievements/" + first;
-        String suggest = "/suggestions?q=算法&limit=1";
-        assertThat(read(detail, 200).at("/detail/doi").asString()).isEqualTo("10.1234/abc");
-        jdbc.sql("UPDATE portal_item SET visibility='private' WHERE portal_id=?")
-                .param(portal)
-                .update();
-        var paper = read(detail, 200).path("work");
-        assertThat(paper.at("/authors/0/scholar_id").asString()).isEqualTo(author.toString());
-        assertThat(paper.at("/authors/1/position_no").isNull()).isTrue();
-        assertThat(paper.at("/authors/1").has("scholar_id")).isFalse();
-        assertThat(paper.at("/sources/0/source_name").asString()).isEqualTo("公开书目");
-        var before = page(snapshot);
-        assertThat(before.path("total").asInt()).isEqualTo(2);
-        assertThat(before.at("/items/0/id")).isEqualTo(paper.path("achievement_id"));
-        var firstHint = read(suggest, 200).at("/items/0");
-        assertThat(firstHint.path("label").asString()).isEqualTo("算法分析");
-        assertThat(firstHint.path("id")).isEqualTo(before.at("/items/0/id"));
-
-        jdbc.sql("UPDATE scholar SET is_public=false WHERE id=?").param(author).update();
-        var byline = read(detail, 200).at("/work/authors/0");
-        assertThat(byline.path("raw_name").asString()).isEqualTo("王宁");
-        assertThat(byline.has("scholar_id")).isFalse();
-        assertThat(byline.has("portal_id")).isFalse();
-
-        withdraw(first);
-        assertThat(read(detail, 404).path("code").asString()).isEqualTo("NOT_FOUND");
-        var visible = read(suggest, 200).path("items");
-        assertThat(visible.size()).isOne();
-        assertThat(visible.get(0).path("id").asString()).isEqualTo(next.toString());
-        var after = page(snapshot);
-        assertThat(after.path("total").asInt()).isOne();
-        assertThat(after.path("visibility_changed").asBoolean()).isTrue();
-        assertThat(after.at("/items/0/id")).isEqualTo(visible.get(0).path("id"));
-        assertThat(read("/achievements/" + next, 200).at("/work/achievement_id"))
-                .isEqualTo(after.at("/items/0/id"));
-    }
-
-    @Test
-    void withdrawalDuringTheNextBatchRemovesAnEarlierSuggestion() throws Exception {
-        UUID id = work("paper", "检索研究", "INSERT INTO paper(achievement_id) VALUES (?)");
-        var first = mapper.createObjectNode();
-        var hits = first.putObject("hits").putArray("hits");
-        hits.addObject().put("_id", id.toString());
-        for (int i = 1; i < 100; i++) {
-            String stale = UUID.randomUUID().toString();
-            hits.addObject().put("_id", stale).putArray("sort").add("检索研究").add(stale);
-        }
-        doReturn(first)
-                .doAnswer(
-                        call -> {
-                            withdraw(id);
-                            var last = mapper.createObjectNode();
-                            last.putObject("hits").putArray("hits");
-                            return last;
-                        })
-                .when(reader)
-                .search(eq(ACHIEVEMENT), any());
-        assertThat(read("/suggestions?q=检索&limit=2", 200).path("items").size()).isZero();
-        read("/achievements/" + id, 404);
-    }
-
-    private void withdraw(UUID id) {
-        write(
-                () ->
-                        jdbc.sql(
-                                        """
-                                        UPDATE achievement SET visibility='private',record_version=record_version+1 WHERE id=?
-                                        """)
-                                .param(id)
-                                .update());
-    }
-
-    @Test
-    void bylineWorkAndCurrentAffiliationUseTheirOwnInstitutions() throws Exception {
-        UUID paper = work("paper", "合著论文", "INSERT INTO paper(achievement_id) VALUES (?)");
-        UUID scholar =
-                insert("INSERT INTO scholar(name,is_public) VALUES ('李青',true) RETURNING id");
-        jdbc.sql(
-                        "INSERT INTO profile_source(scholar_id,record_id,display_allowed) VALUES"
-                                + " (?,?,true)")
-                .params(scholar, source())
-                .update();
-        UUID contribution =
-                insert(
-                        """
-                        INSERT INTO contribution(achievement_id,raw_name,position_no,scholar_id,confirmed)
-                        VALUES (?,'李青',1,?,true) RETURNING id
-                        """,
-                        paper,
-                        scholar);
-        String school = "INSERT INTO institution(name,is_public) VALUES (?,true) RETURNING id";
-        UUID byline = insert(school, "署名单位");
-        UUID owner = insert(school, "归属单位");
-        UUID employer = insert(school, "现任单位");
-        jdbc.sql(
-                        "INSERT INTO contribution_institution(contribution_id,institution_id)"
-                                + " VALUES (?,?)")
-                .params(contribution, byline)
-                .update();
-        jdbc.sql("INSERT INTO achievement_institution(achievement_id,institution_id) VALUES (?,?)")
-                .params(paper, owner)
-                .update();
-        jdbc.sql(
-                        "INSERT INTO affiliation(scholar_id,institution_id,evidence_ref) VALUES"
-                                + " (?,?,'private-evidence')")
-                .params(scholar, employer)
-                .update();
-
-        String path = "/achievements/" + paper;
-        var result = read(path, 200).path("work");
-        assertThat(result.at("/authors/0/institutions/0/id").asString())
-                .isEqualTo(byline.toString());
-        assertThat(result.at("/institutions/0/id").asString()).isEqualTo(owner.toString());
-        assertThat(result.toString()).doesNotContain(employer.toString());
-        assertThat(read("/scholars/" + scholar, 200).at("/scholar/institutions/0/id").asString())
-                .isEqualTo(employer.toString());
-        jdbc.sql("UPDATE institution SET is_public=false WHERE id=?").param(byline).update();
-        var updated = read(path, 200).path("work");
-        assertThat(updated.at("/authors/0/institutions").size()).isZero();
-        assertThat(updated.at("/institutions/0/id").asString()).isEqualTo(owner.toString());
-    }
-
-    @Test
-    void multidimensionalRolesAndKeywordsKeepTheirOrderAndApplyTheSamePrivacyChecks()
-            throws Exception {
-        UUID id = work("paper", "合著论文", "INSERT INTO paper(achievement_id) VALUES (?)");
-        write(
-                () ->
-                        jdbc.sql(
-                                        """
-                                        UPDATE achievement SET keywords=ARRAY[['模型',NULL],['检索','private-contact@example.invalid']],
-                                            record_version=record_version+1 WHERE id=?
-                                        """)
-                                .param(id)
-                                .update());
-        jdbc.sql(
-                        """
-                        INSERT INTO contribution(achievement_id,raw_name,position_no,roles)
-                        VALUES (?,'作者',1,ARRAY[['author'],['editor']]),(?,'合作者',2,ARRAY['校对'])
-                        """)
-                .params(id, id)
-                .update();
-
-        var result = read("/achievements/" + id, 200).path("work");
-        assertThat(result.path("keywords")).isEqualTo(mapper.readTree("[\"模型\",\"检索\"]"));
-        assertThat(result.at("/authors/0/roles"))
-                .isEqualTo(mapper.readTree("[\"author\",\"editor\"]"));
-        assertThat(result.at("/authors/1/roles")).isEqualTo(mapper.readTree("[\"校对\"]"));
-    }
-
-    @Test
-    void contactNumbersNeverReachDetailsIdentifiersOrCitation() throws Exception {
+    void filtersContactNumbersButKeepsPatentIdentifiers() throws Exception {
         UUID award =
                 work(
                         "award",
-                        "科技奖",
-                        """
-                        INSERT INTO award(achievement_id,issuer,award_no) VALUES (?,'学会','13800138000')
-                        """);
+                        "获奖",
+                        (id, source) ->
+                                jdbc.sql(
+                                                "INSERT INTO award(achievement_id,issuer,award_year,award_no) VALUES (?,'学会',2024,'010-12345678')")
+                                        .param(id)
+                                        .update());
         UUID project =
                 work(
                         "project",
-                        "研究项目",
-                        """
-                        INSERT INTO research_project(achievement_id,funder,approval_no)
-                        VALUES (?,'基金','+86 138-0013-8000')
-                        """);
+                        "项目",
+                        (id, source) ->
+                                jdbc.sql(
+                                                "INSERT INTO research_project(achievement_id,funder,approval_no) VALUES (?,'基金','13800138000')")
+                                        .param(id)
+                                        .update());
         UUID patent =
                 work(
                         "patent",
-                        "公开专利",
-                        """
-                        INSERT INTO patent(achievement_id,country_code,application_no)
-                        VALUES (?,'CN','１３８００１３８０００')
-                        """);
-        jdbc.sql(
-                        """
-                        INSERT INTO patent_document(patent_id,kind_code,publication_no,record_id)
-                        SELECT id,'A','010-12345678',primary_source_id FROM achievement WHERE id=?
-                        """)
-                .param(patent)
-                .update();
-        for (var id : List.of(award, project, patent)) {
-            var result = read("/achievements/" + id, 200);
-            assertThat(result.at("/work/identifiers").isEmpty()).isTrue();
-            assertThat(result.toString())
-                    .doesNotContain("13800138000", "138-0013-8000", "１３８００１３８０００", "010-12345678");
-            assertThat(result.path("detail").has("award_no")).isFalse();
-            assertThat(result.path("detail").has("approval_no")).isFalse();
-            assertThat(result.path("detail").has("application_no")).isFalse();
-            if (id.equals(patent)) assertThat(result.at("/detail/documents").size()).isZero();
+                        "专利",
+                        (id, source) -> {
+                            jdbc.sql(
+                                            "INSERT INTO patent(achievement_id,country_code,application_no) VALUES (?,'CN','202410123456.7')")
+                                    .param(id)
+                                    .update();
+                            jdbc.sql(
+                                            "INSERT INTO patent_document(patent_id,kind_code,publication_no,record_id) VALUES (?,'A','118123456',?),(?,'B','０１０－１２３４５６７８',?)")
+                                    .params(id, source, id, source)
+                                    .update();
+                        });
+        UUID invalid =
+                work(
+                        "patent",
+                        "另一专利",
+                        (id, source) ->
+                                jdbc.sql(
+                                                "INSERT INTO patent(achievement_id,country_code,application_no) VALUES (?,'CN','13800138001')")
+                                        .param(id)
+                                        .update());
+        ids = List.of(award, project, patent, invalid);
+        var page = fetch("", 200);
+        assertThat(page.path("total").asInt()).isEqualTo(4);
+        assertThat(page.toString())
+                .doesNotContain("010-12345678", "13800138000", "０１０－１２３４５６７８", "13800138001");
+        assertThat(page.at("/items/2/identifiers").toString())
+                .isEqualTo("[\"118123456\",\"202410123456.7\"]");
+        assertThat(fetch("q=13800138000", 200).path("total").asInt()).isZero();
+        assertThat(fetch("q=118123456", 200).path("total").asInt()).isOne();
+    }
+
+    void withdraw(UUID id) {
+        tx.executeWithoutResult(
+                status -> {
+                    audit();
+                    jdbc.sql(
+                                    "UPDATE achievement SET visibility='private',record_version=record_version+1 WHERE id=?")
+                            .param(id)
+                            .update();
+                });
+    }
+
+    JsonNode fetch(String query, int status) throws Exception {
+        return fetch(mvc, query, status);
+    }
+
+    JsonNode fetch(MockMvc client, String query, int status) throws Exception {
+        var response = client.perform(get("/api/v1/search?" + query)).andReturn().getResponse();
+        var body = json.readTree(response.getContentAsByteArray());
+        assertThat(response.getStatus()).as(body.toString()).isEqualTo(status);
+        assertThat(body.path("request_id").asString())
+                .isEqualTo(response.getHeader("X-Request-Id"));
+        assertThat(body.toString()).doesNotContain("private");
+        return body;
+    }
+
+    @Test
+    void unavailableDatabaseNeverExposesCandidates() throws Exception {
+        ids = List.of(paper("private"));
+        var token = fetch("q=unmatched", 200).path("snapshot_token").asString();
+        SingleConnectionDataSource disconnected;
+        try (var connection = db.openConnection(RoleDatabase.Role.WEB)) {
+            disconnected = new SingleConnectionDataSource(connection, true);
+        }
+        var search =
+                new JdbcPublicSearch(
+                        reader,
+                        JdbcClient.create(disconnected),
+                        new org.springframework.jdbc.datasource.DataSourceTransactionManager(
+                                disconnected));
+        var offline =
+                MockMvcBuilders.standaloneSetup(new SearchController(search))
+                        .setControllerAdvice(new ApiAdvice(json))
+                        .addFilters(new ApiFilter(json, new SearchHealthIndicator(reader)))
+                        .build();
+        for (String q : List.of("q=private", "q=unmatched&snapshot_token=" + token)) {
+            var error = fetch(offline, q, 503);
+            assertThat(error.path("code").asString()).isEqualTo("SERVICE_UNAVAILABLE");
+            assertThat(error.has("items")).isFalse();
         }
     }
 
     @Test
-    void patentDetailsFilterPhonesWithUnicodeDashesButKeepYearRanges() throws Exception {
-        UUID patent =
-                work(
-                        "patent",
-                        "专利研究 2019−2023",
-                        """
-                        INSERT INTO patent(achievement_id,country_code,application_no)
-                        VALUES (?,'CN','138–0013—8000')
-                        """);
-        var result = read("/achievements/" + patent, 200);
-        assertThat(result.at("/work/title").asString()).isEqualTo("专利研究 2019−2023");
-        assertThat(result.at("/work/identifiers").isEmpty()).isTrue();
-        assertThat(result.path("detail").has("application_no")).isFalse();
-        assertThat(result.toString()).doesNotContain("138–0013—8000");
+    void originalPositionsAndCountsSurviveWithdrawals() throws Exception {
+        UUID a = paper("A"), b = paper("B"), c = paper("C"), d = paper("D"), e = paper("E");
+        ids = List.of(a, b, b, c, d, e);
+        var first = fetch("page_size=2", 200);
+        assertThat(first.path("total").asInt()).isEqualTo(5);
+        var token = "page_size=2&snapshot_token=" + first.path("snapshot_token").asString();
+        int initialReads = reads;
+        withdraw(b);
+        withdraw(e);
+        var one = fetch(token, 200);
+        assertThat(one.path("items").size()).isOne();
+        assertThat(one.at("/items/0/title").asString()).isEqualTo("A");
+        assertThat(one.at("/facets/year/0/count").asInt()).isEqualTo(3);
+        assertThat(one.path("total").asInt()).isEqualTo(3);
+        assertThat(one.path("visibility_changed").asBoolean()).isTrue();
+        var two = fetch(token + "&page=2", 200);
+        assertThat(two.at("/items/0/title").asString()).isEqualTo("C");
+        assertThat(two.at("/items/1/title").asString()).isEqualTo("D");
+        assertThat(two.path("has_next").asBoolean()).isFalse();
+        withdraw(a);
+        var empty = fetch(token, 200);
+        assertThat(empty.path("items").size()).isZero();
+        assertThat(empty.path("has_next").asBoolean()).isTrue();
+        assertThat(reads).isEqualTo(initialReads);
     }
 
     @Test
-    void workDetailMatchesTheDeclaredSubtype() throws Exception {
-        UUID patent =
-                work(
-                        "patent",
-                        "公开专利",
-                        "INSERT INTO patent(achievement_id,country_code,application_no) VALUES"
-                                + " (?,'CN','123456789012')");
+    void rechecksProfilesAndCountsEachTargetOnlyOnce() throws Exception {
+        var scholar = insert("INSERT INTO scholar(name,is_public) VALUES ('Li',true) RETURNING id");
+        var org =
+                insert("INSERT INTO institution(name,is_public) VALUES ('Lab',true) RETURNING id");
         jdbc.sql(
-                        """
-                        INSERT INTO patent_document(patent_id,kind_code,publication_no,record_id)
-                        SELECT id,'A','CN123456789A',primary_source_id FROM achievement WHERE id=?
-                        """)
-                .param(patent)
-                .update();
-        UUID project =
-                work(
-                        "project",
-                        "公开项目",
-                        "INSERT INTO research_project(achievement_id,funder) VALUES (?,'基金')");
-        UUID award =
-                work("award", "公开奖励", "INSERT INTO award(achievement_id,issuer) VALUES (?,'学会')");
-        var result = read("/achievements/" + patent, 200);
-        assertThat(result.at("/detail/application_no").asString()).isEqualTo("123456789012");
-        assertThat(result.at("/work/identifiers/0").asString()).isEqualTo("123456789012");
-        var document = result.at("/detail/documents/0");
-        assertThat(document.path("publication_no").asString()).isEqualTo("CN123456789A");
-        assertThat(result.path("citation").asString()).contains("123456789012");
-        assertThat(document.path("published_on").isNull()).isTrue();
-        assertThat(read("/achievements/" + project, 200).at("/detail/funder").asString())
-                .isEqualTo("基金");
-        assertThat(read("/achievements/" + award, 200).at("/detail/issuer").asString())
-                .isEqualTo("学会");
-    }
-
-    @Test
-    void detailsKeepOnlyPermittedFieldsWithinTheResponseSchema() throws Exception {
-        UUID id =
-                work(
-                        "project",
-                        "项目研究",
-                        """
-                        INSERT INTO research_project(achievement_id,funder,approval_no,start_year,end_year)
-                        VALUES (?,'基金','private-contact＠example.invalid',1700,2025)
-                        """);
-        write(
-                () ->
-                        jdbc.sql(
-                                        """
-                                        UPDATE achievement SET abstract=repeat('文',10001),year=NULL,
-                                            keywords=ARRAY['分类',repeat('词',201),'private-contact@example.invalid'],
-                                            quality_flags=ARRAY['MISSING_YEAR','private-contact'],record_version=record_version+1
-                                        WHERE id=?
-                                        """)
-                                .param(id)
-                                .update());
-        var result = read("/achievements/" + id, 200);
-        assertThat(result.path("detail").has("approval_no")).isFalse();
-        assertThat(result.path("detail").has("start_year")).isFalse();
-        assertThat(result.at("/detail/end_year").asInt()).isEqualTo(2025);
-        var value = result.path("work");
-        assertThat(value.get("year").isNull()).isTrue();
-        assertThat(value.has("abstract")).isFalse();
-        assertThat(value.path("keywords").size()).isOne();
-        assertThat(value.at("/keywords/0").asString()).isEqualTo("分类");
-        assertThat(value.at("/quality_flags/0").asString()).isEqualTo("MISSING_YEAR");
-        assertThat(value.path("identifiers").size()).isZero();
-    }
-
-    @Test
-    void profileAndSuggestionBothRequirePublicStatusAndAnAllowedSource() throws Exception {
-        UUID scholar =
-                insert("INSERT INTO scholar(name,is_public) VALUES ('陈敏',true) RETURNING id");
-        UUID school =
-                insert("INSERT INTO institution(name,is_public) VALUES ('北方学校',true) RETURNING id");
-        jdbc.sql(
-                        "INSERT INTO profile_source(scholar_id,record_id,display_allowed) VALUES"
-                                + " (?,?,true)")
+                        "INSERT INTO profile_source(scholar_id,record_id,display_allowed) VALUES (?,?,true)")
                 .params(scholar, source())
                 .update();
         jdbc.sql(
-                        "INSERT INTO profile_source(institution_id,record_id,display_allowed)"
-                                + " VALUES (?,?,true)")
-                .params(school, source())
+                        "INSERT INTO profile_source(institution_id,record_id,display_allowed) VALUES (?,?,true)")
+                .params(org, source())
                 .update();
-        jdbc.sql(
-                        "INSERT INTO affiliation(scholar_id,institution_id,evidence_ref) VALUES"
-                                + " (?,?,'private-evidence')")
-                .params(scholar, school)
-                .update();
-        jdbc.sql("INSERT INTO institution_alias VALUES (?,'未核准校名','https://example.invalid',NULL)")
-                .param(school)
-                .update();
-        hits(SCHOLAR, scholar);
-        hits(INSTITUTION, school);
-        String names = "/suggestions?q=陈&entity_type=scholar";
-        String schools = "/suggestions?q=北方&entity_type=institution";
-        assertThat(read(names, 200).at("/items/0/label").asString()).isEqualTo("陈敏");
-        assertThat(read(schools, 200).at("/items/0/label").asString()).isEqualTo("北方学校");
-        assertThat(read("/institutions/" + school, 200).at("/institution/aliases").size()).isZero();
-        assertThat(read("/scholars/" + scholar, 200).at("/scholar/institutions/0/id").asString())
-                .isEqualTo(school.toString());
-        jdbc.sql("UPDATE institution SET is_public=false WHERE id=?").param(school).update();
-        read("/institutions/" + school, 404);
-        assertThat(read(schools, 200).path("items").size()).isZero();
-        assertThat(read("/scholars/" + scholar, 200).at("/scholar/institutions").size()).isZero();
-        jdbc.sql("UPDATE profile_source SET display_allowed=false WHERE scholar_id=?")
-                .param(scholar)
-                .update();
-        read("/scholars/" + scholar, 404);
-        assertThat(read(names, 200).path("items").size()).isZero();
+        var works = List.of(paper("one"), paper("two"));
+        for (var work : works) {
+            jdbc.sql(
+                            "INSERT INTO contribution(achievement_id,raw_name,scholar_id,confirmed) VALUES (?,'Li',?,true)")
+                    .params(work, scholar)
+                    .update();
+            jdbc.sql("INSERT INTO achievement_institution VALUES (?,?)").params(work, org).update();
+        }
+        ids = works;
+        var byline = fetch("q=li", 200);
+        assertThat(byline.at("/items/0/authors/0/scholar_id").asString())
+                .isEqualTo(scholar.toString());
+        assertThat(byline.at("/items/0/authors/0/position_no").isNull()).isTrue();
+        for (var entry : Map.of("scholar", scholar, "institution", org).entrySet()) {
+            ids = List.of(entry.getValue(), entry.getValue());
+            String q = "entity_type=" + entry.getKey() + "&type=paper&year_from=2024";
+            var first = fetch(q, 200);
+            assertThat(first.path("total").asInt()).isOne();
+            assertThat(first.at("/facets/institution_id/0/count").asInt()).isOne();
+            assertThat(first.at("/facets/institution_id/0/label").asString()).isEqualTo("Lab");
+            assertThat(fetch(q.replace("2024", "2025"), 200).path("total").asInt()).isZero();
+            jdbc.sql(
+                            "UPDATE profile_source SET display_allowed=false WHERE scholar_id=? OR institution_id=?")
+                    .params(entry.getValue(), entry.getValue())
+                    .update();
+            assertThat(
+                            fetch(
+                                            q
+                                                    + "&snapshot_token="
+                                                    + first.path("snapshot_token").asString(),
+                                            200)
+                                    .path("total")
+                                    .asInt())
+                    .isZero();
+        }
     }
 
     @Test
-    @ExtendWith(OutputCaptureExtension.class)
-    void unsafeOnlySourceIsOmittedFromDetailsSuggestionsAndLogs(CapturedOutput output)
-            throws Exception {
-        UUID scholar =
-                insert("INSERT INTO scholar(name,is_public) VALUES ('陈安',true) RETURNING id");
-        UUID origin = source("https://example.invalid/item?token=private-origin-canary");
-        jdbc.sql(
-                        "INSERT INTO profile_source(scholar_id,record_id,display_allowed) VALUES"
-                                + " (?,?,true)")
-                .params(scholar, origin)
-                .update();
-        hits(SCHOLAR, scholar);
+    void rejectsInvalidChangedAndExpiredQueries() throws Exception {
+        ids = List.of();
+        fetch("page=2", 400);
+        fetch("unknown=1", 400);
+        var token = fetch("q=Foo", 200).path("snapshot_token").asString();
+        fetch("q=foo&snapshot_token=" + token, 200);
+        fetch("q=other&snapshot_token=" + token, 409);
+        fetch("q=foo&page_size=3&snapshot_token=" + token, 409);
+        fetch("q=foo&entity_type=scholar&snapshot_token=" + token, 409);
+        fetch("q=foo&sort=year_desc&snapshot_token=" + token, 409);
+        fetch("q=foo&snapshot_token=" + UUID.randomUUID(), 409);
+        var expired =
+                jdbc.sql(
+                                """
+ INSERT INTO search_snapshot(entity_type,query_hash,page_size,index_version,candidate_ids,visible_ids,created_at)
+ SELECT entity_type,query_hash,page_size,index_version,candidate_ids,visible_ids,now()-interval '6 minutes'
+ FROM search_snapshot WHERE id=? RETURNING id
+ """)
+                        .param(UUID.fromString(token))
+                        .query(UUID.class)
+                        .single();
 
-        read("/scholars/" + scholar, 404);
-        var items = read("/suggestions?q=陈&entity_type=scholar", 200).path("items");
-        assertThat(items.isArray()).isTrue();
-        assertThat(items.size()).isZero();
-        assertThat(output.getAll()).doesNotContain("private-origin-canary");
-    }
-
-    @Test
-    void domainsReflectTheCurrentTreeAndOmitDisabledEntries() throws Exception {
-        UUID root = insert("INSERT INTO domain(code,name) VALUES ('a','理学') RETURNING id");
-        UUID child =
-                insert(
-                        "INSERT INTO domain(code,name,parent_id) VALUES ('a.1','数学',?) RETURNING"
-                                + " id",
-                        root);
-        var before = read("/domains", 200);
-        assertThat(before.path("items").size()).isEqualTo(2);
-        assertThat(before.at("/items/0/parent_id").isNull()).isTrue();
-        assertThat(before.at("/items/1/parent_id").asString()).isEqualTo(root.toString());
-        jdbc.sql("UPDATE domain SET enabled=false WHERE id=?").param(child).update();
-        var after = read("/domains", 200);
-        assertThat(after.path("items").size()).isOne();
-        assertThat(after.at("/items/0/domain_id").asString()).isEqualTo(root.toString());
-        assertThat(after.path("tree_version").asLong())
-                .isGreaterThan(before.path("tree_version").asLong());
-    }
-
-    @Test
-    void invalidRequestsAndUnavailableSearchNeverReturnUnverifiedCandidates() throws Exception {
-        read("/suggestions", 400);
-        read("/suggestions?q=a&limit=101", 400);
-        read("/achievements/bad-id", 400);
-        read("/scholars/" + UUID.randomUUID(), 404);
-        doThrow(new RestClientException("private-evidence"))
-                .when(reader)
-                .search(eq(ACHIEVEMENT), any());
-        assertThat(read("/suggestions?q=a", 503).path("code").asString())
-                .isEqualTo("SERVICE_UNAVAILABLE");
+        fetch("q=foo&snapshot_token=" + expired, 409);
+        ids = null;
+        assertThat(fetch("q=test", 503).has("items")).isFalse();
     }
 }

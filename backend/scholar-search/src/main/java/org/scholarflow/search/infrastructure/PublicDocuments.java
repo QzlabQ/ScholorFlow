@@ -32,12 +32,39 @@ final class PublicDocuments {
                 .param("id", Objects.requireNonNull(id))
                 .query(
                         (row, n) -> {
-                            if (!isPublicSource(row.getString("source_url"))) {
-                                throw new IllegalStateException("公开出处地址无效或含敏感信息");
-                            }
-                            return publicText(row.getString("document"));
+                            checkSource(row.getString("source_url"));
+                            return publicText(row.getString("document")).toString();
                         })
                 .optional();
+    }
+
+    // 批量复核复用索引的公开投影，查询条件只使用绑定参数。
+    java.util.Map<UUID, ObjectNode> current(IndexKind kind, java.util.Collection<UUID> ids) {
+        var records = new java.util.HashMap<UUID, ObjectNode>();
+        if (ids.isEmpty()) return records;
+        String projection =
+                switch (kind) {
+                    case ACHIEVEMENT -> WORK;
+                    case SCHOLAR -> SCHOLAR + PROFILE_FIELDS;
+                    case INSTITUTION -> INSTITUTION + PROFILE_FIELDS;
+                };
+        var query =
+                jdbc.sql(
+                                "SELECT candidate.id,doc.* FROM unnest(CAST(:ids AS uuid[])) candidate(id) CROSS JOIN LATERAL ("
+                                        + projection.replace(":id", "candidate.id")
+                                        + ") doc")
+                        .param("ids", ids.toArray(UUID[]::new));
+        if (kind != IndexKind.ACHIEVEMENT)
+            query = query.param("entity", kind.name().toLowerCase(java.util.Locale.ROOT));
+        query.query(
+                        (row, n) -> {
+                            checkSource(row.getString("source_url"));
+                            var id = row.getObject("id", UUID.class);
+                            records.put(id, publicText(row.getString("document")));
+                            return id;
+                        })
+                .list();
+        return records;
     }
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -64,35 +91,35 @@ final class PublicDocuments {
         return cleaned.isEmpty() || containsContact(cleaned) ? fallback : cleaned;
     }
 
-    // 索引和详情共用同一规则。联系方式按规范化文本识别，允许展示的编号保留原值。
+    // 索引、结果页和详情共用编号规则。自由填写的编号中，标点分隔的电话也不能公开。
+    private static final Pattern CONTACT_NUMBER =
+            Pattern.compile("[0-9](?:[^\\p{L}\\p{N}]*[0-9]){6}");
     private static final Pattern APPLICATION =
-            Pattern.compile("(?i)(?:CN|ZL)?[0-9]{12}(?:[.][0-9X])?");
+            Pattern.compile("(?i)(?:CN|ZL)?(?:19|20)[0-9]{10}(?:[.][0-9X])?");
     private static final Pattern PUBLICATION =
-            Pattern.compile("(?i)(?:CN)?[0-9]{9}(?:[A-Z][0-9]?)?");
+            Pattern.compile("(?i)(?:CN)?[1-9][0-9]{8}(?:[A-Z][0-9]?)?");
 
     static String identifier(String kind, String value) {
         if (value == null || value.isBlank() || value.codePointCount(0, value.length()) > 200)
             return null;
         String normalized = Normalizer.normalize(value, Normalizer.Form.NFKC);
         if (normalized.contains("@")) return null;
-        // DOI 和 ORCID 的格式已由数据库约束。自由填写的编号不能仅凭位数当作专利号。
+        // DOI 和 ORCID 的格式已由数据库约束。专利号沿用结果页的格式核验。
+        boolean contactFree = !CONTACT_NUMBER.matcher(normalized).find();
         boolean allowed =
                 switch (kind) {
                     case "doi", "scholar_orcid" -> true;
                     case "patent_application" ->
-                            APPLICATION.matcher(normalized).matches()
-                                    || !containsContact(normalized);
+                            contactFree || APPLICATION.matcher(value).matches();
                     case "patent_publication" ->
-                            PUBLICATION.matcher(normalized).matches()
-                                    || !containsContact(normalized);
-                    case "project_approval", "award", "institution_authority_key" ->
-                            !containsContact(normalized);
+                            contactFree || PUBLICATION.matcher(value).matches();
+                    case "project_approval", "award", "institution_authority_key" -> contactFree;
                     default -> false;
                 };
         return allowed ? value : null;
     }
 
-    private static String publicText(String raw) {
+    private static ObjectNode publicText(String raw) {
         ObjectNode doc = (ObjectNode) JSON.readTree(raw);
         var codes = doc.path("identifiers");
         var identifiers = doc.putArray("identifiers");
@@ -111,7 +138,7 @@ final class PublicDocuments {
                 safe.add(display(entry.asString(), key.equals("authors") ? "署名已隐藏" : "已隐藏"));
             }
         }
-        return doc.toString();
+        return doc;
     }
 
     // 来源链接只允许公开路径和明确的记录编号。拒绝片段、联系方式和再次编码的内容。
@@ -134,7 +161,12 @@ final class PublicDocuments {
                             + DOI
                             + ")");
 
+    private static void checkSource(String url) {
+        if (!isPublicSource(url)) throw new IllegalStateException("公开出处地址无效或含敏感信息");
+    }
+
     static boolean isPublicSource(String url) {
+        if (url == null) return false;
         try {
             if (url.length() <= 2048 && BIBLIOGRAPHIC_URL.matcher(url).matches()) return true;
             URI uri = URI.create(url);

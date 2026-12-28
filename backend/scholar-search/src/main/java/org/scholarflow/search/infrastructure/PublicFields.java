@@ -5,8 +5,8 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 import org.scholarflow.search.api.IndexKind;
-import org.scholarflow.search.api.PublicSearch.NamedItem;
-import org.scholarflow.search.api.PublicSearch.PublicSource;
+import org.scholarflow.search.api.PublicDetails.NamedItem;
+import org.scholarflow.search.api.PublicDetails.PublicSource;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /** 详情共用的公开字段。原始文本和年份的数据库约束比对外接口宽。 */

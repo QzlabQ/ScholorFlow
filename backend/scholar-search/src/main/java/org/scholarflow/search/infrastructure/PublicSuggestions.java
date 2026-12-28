@@ -9,7 +9,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.scholarflow.search.api.IndexKind;
-import org.scholarflow.search.api.PublicSearch.Suggestion;
+import org.scholarflow.search.api.PublicDetails.Suggestion;
 import org.scholarflow.search.api.SearchReader;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import tools.jackson.databind.JsonNode;

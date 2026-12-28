@@ -9,8 +9,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.scholarflow.search.api.IndexKind;
-import org.scholarflow.search.api.PublicSearch;
-import org.scholarflow.search.api.PublicSearch.*;
+import org.scholarflow.search.api.PublicDetails;
+import org.scholarflow.search.api.PublicDetails.*;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -18,10 +18,10 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/v1")
-final class PublicSearchController {
-    private final PublicSearch search;
+final class PublicDetailsController {
+    private final PublicDetails search;
 
-    PublicSearchController(PublicSearch search) {
+    PublicDetailsController(PublicDetails search) {
         this.search = search;
     }
 
@@ -50,7 +50,7 @@ final class PublicSearchController {
     WorkDetail getWorkDetail(
             @PathVariable("achievement_id") String id, HttpServletRequest request) {
         return search.getWorkDetail(identifier(id, request))
-                .orElseThrow(PublicSearchController::missing);
+                .orElseThrow(PublicDetailsController::missing);
     }
 
     @GetMapping("/scholars/{scholar_id}")
@@ -59,7 +59,7 @@ final class PublicSearchController {
         return Map.of(
                 "scholar",
                 search.getScholarDetail(identifier(id, request))
-                        .orElseThrow(PublicSearchController::missing));
+                        .orElseThrow(PublicDetailsController::missing));
     }
 
     @GetMapping("/institutions/{institution_id}")
@@ -68,7 +68,7 @@ final class PublicSearchController {
         return Map.of(
                 "institution",
                 search.getInstitutionDetail(identifier(id, request))
-                        .orElseThrow(PublicSearchController::missing));
+                        .orElseThrow(PublicDetailsController::missing));
     }
 
     private static UUID identifier(String id, HttpServletRequest request) {

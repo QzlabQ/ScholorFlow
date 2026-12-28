@@ -17,7 +17,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.scholarflow.search.api.IndexKind;
-import org.scholarflow.search.api.PublicSearch.*;
+import org.scholarflow.search.api.PublicDetails.*;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /** 全站详情以 public_work 为准。个人门户的展示设置不改变原始署名和成果归属。 */

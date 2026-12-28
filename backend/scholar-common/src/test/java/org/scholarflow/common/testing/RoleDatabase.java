@@ -71,6 +71,7 @@ public final class RoleDatabase implements AutoCloseable {
             \\i /tmp/design/05_accounts.sql
             \\i /tmp/design/06_cache_epoch.sql
             \\i /tmp/design/08_match_evidence.sql
+            \\i /tmp/design/09_task_notice.sql
             \\i /tmp/permissions.sql
             SQL
             """);
@@ -103,6 +104,15 @@ public final class RoleDatabase implements AutoCloseable {
                             DriverManager.getConnection(
                                     database.getJdbcUrl(), "sf_worker_test", workerPassword);
                 };
+        connection.setSchema("scholar");
+        return connection;
+    }
+
+    /** 仅供隔离容器内的故障注入测试安装临时数据库触发器。 */
+    public Connection openMigrationConnection() throws SQLException {
+        Connection connection =
+                DriverManager.getConnection(
+                        database.getJdbcUrl(), database.getUsername(), database.getPassword());
         connection.setSchema("scholar");
         return connection;
     }

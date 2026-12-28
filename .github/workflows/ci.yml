@@ -45,6 +45,9 @@ jobs:
       - name: Recalculate modeling examples
         run: python docs/构件设计/数据处理与查询/check_examples.py
 
+      - name: Verify release package and rollback behavior
+        run: python -m unittest scripts.test_release -v
+
   frontend-checks:
     name: frontend-checks
     runs-on: ubuntu-24.04

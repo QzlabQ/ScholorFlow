@@ -11,7 +11,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.scholarflow.search.api.IndexKind;
-import org.scholarflow.search.api.PublicSearch.Suggestion;
+import org.scholarflow.search.api.PublicDetails.Suggestion;
 import org.scholarflow.search.api.SearchReader;
 import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.simple.JdbcClient;

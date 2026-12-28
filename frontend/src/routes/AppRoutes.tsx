@@ -22,6 +22,8 @@ const ScholarPortalPage = lazy(() =>
 
 const SourcesPage = lazy(() => import('@/features/collection/SourcesPage'))
 
+const ManagePortalRoute = lazy(() => import('./ManagePortalRoute'))
+
 function Portal() {
   const session = useSession()
   return (
@@ -44,6 +46,13 @@ function Workspace({ page }: { page?: WorkspacePage }) {
       </PublicLayout>
     )
   if (!account) return <Navigate replace to="/login" state={{ from: createPath(location) }} />
+  if ((page?.to === '/researcher' || page?.to === '/researcher/works') && canVisit(page, account)) {
+    return (
+      <Suspense fallback={<LoadingState label="正在加载本人门户" />}>
+        <ManagePortalRoute works={page.to === '/researcher/works'} />
+      </Suspense>
+    )
+  }
   if (!page) {
     const staff = account.roles.some((role) => role !== 'researcher')
     return <Navigate replace to={staff ? '/admin' : '/researcher'} />

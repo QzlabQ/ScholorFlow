@@ -3,6 +3,7 @@ import { ApiError } from '@/api/client'
 import { Button, ErrorState, Input, LoadingState } from '@/components/ui'
 import { PublicLayout } from '@/layouts/PublicLayout'
 import { Chart, type Point } from './Chart'
+import { CollaborationNetwork } from './CollaborationNetwork'
 import {
   groups,
   loadReport,
@@ -347,6 +348,11 @@ function Dashboard({ filters, apply }: { filters: Filters; apply: (f: Filters) =
     <>
       <FilterBar report={result} filters={filters} apply={apply} />
       <Results report={result} />
+      <CollaborationNetwork
+        filters={filters}
+        version={result.works.data_version}
+        onRefresh={() => apply(filters)}
+      />
     </>
   )
 }

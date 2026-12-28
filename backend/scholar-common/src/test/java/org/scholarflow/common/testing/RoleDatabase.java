@@ -108,6 +108,15 @@ public final class RoleDatabase implements AutoCloseable {
         return connection;
     }
 
+    /** 仅供隔离容器内的故障注入测试安装临时数据库触发器。 */
+    public Connection openMigrationConnection() throws SQLException {
+        Connection connection =
+                DriverManager.getConnection(
+                        database.getJdbcUrl(), database.getUsername(), database.getPassword());
+        connection.setSchema("scholar");
+        return connection;
+    }
+
     public static void verifyRole(
             ConfigurableApplicationContext context,
             String role,

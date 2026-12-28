@@ -40,6 +40,25 @@ public interface Claims {
         }
     }
 
+    record Submission(String statement, Evidence evidence, boolean consent) {
+        @Override
+        public String toString() {
+            return "Submission[redacted]";
+        }
+    }
+
+    record Material(
+            UUID applicationId,
+            int materialVersion,
+            String statement,
+            Evidence evidence,
+            Instant submittedAt) {
+        @Override
+        public String toString() {
+            return "Material[redacted]";
+        }
+    }
+
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record Receipt(
             UUID applicationId,
@@ -117,6 +136,30 @@ public interface Claims {
     Receipt newClaim(Actor actor, UUID portalId, Draft initial);
 
     Receipt saveDraft(Actor actor, UUID applicationId, long expectedDraftVersion, Draft draft);
+
+    Receipt submitClaim(
+            Actor actor,
+            UUID applicationId,
+            long expectedDraftVersion,
+            UUID requestKey,
+            Submission submission);
+
+    Material getSubmission(Actor actor, UUID applicationId, int materialVersion);
+
+    Receipt withdraw(Actor actor, UUID applicationId, long expectedVersion, UUID requestId);
+
+    /** 审核权限与申请归属在每次请求时核对，版本在同一事务中锁定。 */
+    void authorizeReview(Actor actor, UUID applicationId);
+
+    long lockReviewVersion(Actor actor, UUID applicationId);
+
+    Receipt decideClaim(
+            Actor actor,
+            UUID applicationId,
+            long expectedVersion,
+            State decision,
+            String reason,
+            UUID requestId);
 
     Attachment addAttachment(
             Actor actor,

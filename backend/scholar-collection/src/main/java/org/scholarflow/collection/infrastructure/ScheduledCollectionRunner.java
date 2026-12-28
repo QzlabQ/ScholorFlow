@@ -569,7 +569,7 @@ public final class ScheduledCollectionRunner implements CollectionRunner {
                 } catch (IllegalArgumentException invalid) {
                     throw new CollectionFailure(new Failure(FailureKind.SCHEMA_INVALID, null));
                 }
-                URI transportUri = withOpenAlexKey(requestUri, cursor);
+                URI transportUri = withOpenAlexKey(requestUri, cursor, window != null);
                 Optional<JsonNode> payload =
                         fetchJson(lease, active, transportUri, headersFor(HttpSourceKind.OPENALEX));
                 if (payload.isEmpty()) return;
@@ -741,8 +741,8 @@ public final class ScheduledCollectionRunner implements CollectionRunner {
         return trimmed;
     }
 
-    private URI withOpenAlexKey(URI requestUri, String cursor) {
-        if (openAlexApiKey.isBlank() || cursor == null) {
+    private URI withOpenAlexKey(URI requestUri, String cursor, boolean incremental) {
+        if (openAlexApiKey.isBlank() || (cursor == null && !incremental)) {
             return requestUri;
         }
         String sep = requestUri.getRawQuery() == null ? "?" : "&";

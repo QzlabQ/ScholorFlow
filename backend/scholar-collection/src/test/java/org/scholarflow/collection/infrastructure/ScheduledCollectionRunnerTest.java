@@ -282,9 +282,62 @@ class ScheduledCollectionRunnerTest {
         assertThat(requests).hasSize(1);
         assertThat(requests.getFirst().toString())
                 .contains("from_updated_date%3A2026-12-19")
-                .contains("to_updated_date%3A2026-12-22");
+                .contains("to_updated_date%3A2026-12-22")
+                .contains("api_key=key");
         assertThat(batches).hasSize(1);
         assertThat(batches.getFirst().rows()).isEmpty();
+    }
+
+    @Test
+    void incrementalModeUsesApiKeyOnFirstRequestWithoutExposingSourceUrl() throws Exception {
+        var requests = new ArrayList<URI>();
+        var batches = new ArrayList<Batch>();
+        var jdbc =
+                mockTaskJdbc(
+                        "incremental",
+                        "{\"year_from\":2024,\"updated_since\":\"2026-12-20T00:00:00Z\",\"cutoff\":\"2026-12-22T09:15:00Z\"}",
+                        null,
+                        "D01 OpenAlex 作品",
+                        "https://api.openalex.org/works",
+                        "CC0",
+                        true);
+        var commits = recordingCommits(batches, Optional.empty());
+
+        ScheduledCollectionRunner.SourceTransport transport =
+                (l, uri, headers) -> {
+                    requests.add(uri);
+                    return ok(
+                            """
+                            {"meta":{"next_cursor":null},"results":[
+                              {"id":"https://openalex.org/W1","title":"Paper One","publication_year":2024}
+                            ]}""");
+                };
+
+        var runner =
+                new ScheduledCollectionRunner(
+                        jdbc,
+                        transport,
+                        commits,
+                        storage,
+                        cleaner,
+                        openAlex,
+                        crossref,
+                        TaskIndexSync.noop(),
+                        "secret-key",
+                        CLOCK);
+        runner.run(lease, () -> true);
+
+        assertThat(requests).hasSize(1);
+        assertThat(requests.getFirst().toString())
+                .contains("from_updated_date%3A2026-12-20")
+                .contains("to_updated_date%3A2026-12-22")
+                .contains("cursor=*")
+                .contains("api_key=secret-key");
+        assertThat(batches).hasSize(1);
+        assertThat(batches.getFirst().rows()).hasSize(1);
+        assertThat(batches.getFirst().rows().getFirst().source().sourceUrl().toString())
+                .doesNotContain("api_key")
+                .doesNotContain("secret-key");
     }
 
     @Test

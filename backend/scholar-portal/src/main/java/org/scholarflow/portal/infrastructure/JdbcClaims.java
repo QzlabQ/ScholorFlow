@@ -18,6 +18,8 @@ import tools.jackson.databind.ObjectMapper;
 
 @Transactional(propagation = Propagation.MANDATORY)
 class JdbcClaims implements Claims {
+    private record ReviewLock(long version, State state) {}
+
     private static final Set<String> PROOF_MEDIA_TYPES =
             Set.of("application/pdf", "image/jpeg", "image/png");
     private final JdbcClient jdbc;
@@ -247,6 +249,70 @@ class JdbcClaims implements Claims {
             if (failure.getMostSpecificCause() instanceof SQLException sql
                     && "P0001".equals(sql.getSQLState())) {
                 throw new Failure(CONFLICT, "申请版本已变化，请重新读取后再试");
+            }
+            throw failure;
+        }
+        return receipt(applicationId);
+    }
+
+    @Override
+    public void authorizeReview(Actor actor, UUID applicationId) {
+        if (!verifySession(actor)) throw new Failure(FORBIDDEN, "无审核权限");
+        UUID applicant =
+                jdbc.sql("SELECT applicant_id FROM claim_application WHERE id=?")
+                        .param(applicationId)
+                        .query(UUID.class)
+                        .optional()
+                        .orElseThrow(ClaimQueries::missing);
+        if (applicant.equals(actor.accountId())) throw new Failure(FORBIDDEN, "不能审核本人申请");
+    }
+
+    @Override
+    public long lockReviewVersion(Actor actor, UUID applicationId) {
+        var current =
+                jdbc.sql("SELECT version,state FROM claim_application WHERE id=? FOR UPDATE")
+                        .param(applicationId)
+                        .query(
+                                (rs, row) ->
+                                        new ReviewLock(
+                                                rs.getLong("version"),
+                                                State.valueOf(rs.getString("state"))))
+                        .optional()
+                        .orElseThrow(ClaimQueries::missing);
+        if (current.state() != State.reviewing) throw new Failure(CONFLICT, "申请已离开审核状态，请重新读取后再试");
+        return current.version();
+    }
+
+    @Override
+    public Receipt decideClaim(
+            Actor actor,
+            UUID applicationId,
+            long expectedVersion,
+            State decision,
+            String reason,
+            UUID requestId) {
+        authorizeReview(actor, applicationId);
+        if (decision != State.approved && decision != State.rejected)
+            throw new Failure(INVALID_INPUT, "审核决定无效");
+        try {
+            jdbc.sql("SELECT decide_claim(?,?,?,?,?,?)")
+                    .params(
+                            applicationId,
+                            expectedVersion,
+                            actor.accountId(),
+                            decision.name(),
+                            reason,
+                            requestId)
+                    .query(Long.class)
+                    .single();
+        } catch (DataAccessException failure) {
+            if (failure.getMostSpecificCause() instanceof SQLException sql) {
+                if ("P0001".equals(sql.getSQLState())
+                        || "23505".equals(sql.getSQLState())
+                        || "23514".equals(sql.getSQLState()))
+                    throw new Failure(CONFLICT, "申请或门户状态已变化，请重新读取后再试");
+                if ("42501".equals(sql.getSQLState()))
+                    throw new Failure(FORBIDDEN, "无审核权限或申请未进入审核");
             }
             throw failure;
         }

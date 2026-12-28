@@ -7,6 +7,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import jakarta.servlet.http.Cookie;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.Statement;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.*;
@@ -765,5 +767,298 @@ class ClaimSubmissionIT {
                 assertThat(owner).contains(third.id());
             }
         }
+    }
+
+    private UUID reviewing(User applicant, UUID target) throws Exception {
+        UUID id = create(applicant, target);
+        json(
+                write(
+                        applicant,
+                        post(ROOT + "/" + id + "/submissions"),
+                        UUID.randomUUID(),
+                        submissionBody(
+                                1,
+                                0,
+                                "机构主页已核验",
+                                null,
+                                "https://example.edu/people/claimant",
+                                null,
+                                null,
+                                true)),
+                201);
+        advance(id, "verifying");
+        advance(id, "reviewing");
+        return id;
+    }
+
+    private ObjectNode decision(long version, String state, boolean checked, String reason) {
+        var body =
+                mapper.createObjectNode()
+                        .put("expected_version", version)
+                        .put("decision", state)
+                        .put("evidence_checked", checked);
+        if (reason != null) body.put("reason", reason);
+        return body;
+    }
+
+    @Test
+    void reviewerApprovesOnceAndReplayReturnsOriginalReceipt() throws Exception {
+        UUID id = reviewing(me, portal);
+        UUID key = UUID.randomUUID();
+        ObjectNode body = decision(4, "approved", true, null);
+        JsonNode first =
+                json(write(reviewer, post(ROOT + "/" + id + "/decisions"), key, body), 200);
+        JsonNode replay =
+                json(write(reviewer, post(ROOT + "/" + id + "/decisions"), key, body), 200);
+        assertThat(first.get("state").asString()).isEqualTo("approved");
+        assertThat(first.get("version").asLong()).isEqualTo(5);
+        assertThat(replay.get("updated_at").asString())
+                .isEqualTo(first.get("updated_at").asString());
+        assertThat(
+                        jdbc.sql("SELECT owner_id FROM scholar_portal WHERE id=?")
+                                .param(portal)
+                                .query(UUID.class)
+                                .single())
+                .isEqualTo(me.id());
+        assertThat(
+                        jdbc.sql(
+                                        "SELECT count(*) FROM audit_log WHERE object_type='claim' AND object_id=? AND action='approved'")
+                                .param(id)
+                                .query(Long.class)
+                                .single())
+                .isEqualTo(1);
+        assertThat(
+                        jdbc.sql(
+                                        "SELECT count(*) FROM notification_event WHERE target_id=? AND status='approved'")
+                                .param(id)
+                                .query(Long.class)
+                                .single())
+                .isEqualTo(1);
+        assertThat(
+                        jdbc.sql(
+                                        "SELECT count(*) FROM delivery_attempt WHERE event_id IN (SELECT id FROM notification_event WHERE target_id=?)")
+                                .param(id)
+                                .query(Long.class)
+                                .single())
+                .isZero();
+        json(
+                write(
+                        reviewer,
+                        post(ROOT + "/" + id + "/decisions"),
+                        key,
+                        decision(4, "rejected", false, "申请材料未能核验身份")),
+                409);
+        json(
+                write(
+                        reviewer,
+                        post(ROOT + "/" + id + "/decisions"),
+                        UUID.randomUUID(),
+                        decision(5, "approved", true, null)),
+                409);
+    }
+
+    @Test
+    void rejectsUnauthorizedAndUnverifiedDecisionsWithoutChangingClaim() throws Exception {
+        UUID id = reviewing(me, portal);
+        String path = ROOT + "/" + id + "/decisions";
+        json(write(me, post(path), UUID.randomUUID(), decision(4, "approved", true, null)), 403);
+        json(write(other, post(path), UUID.randomUUID(), decision(4, "approved", true, null)), 403);
+        json(
+                write(
+                        reviewer,
+                        post(path),
+                        UUID.randomUUID(),
+                        decision(4, "approved", false, null)),
+                400);
+        json(
+                write(
+                        reviewer,
+                        post(path),
+                        UUID.randomUUID(),
+                        decision(4, "rejected", false, "太短")),
+                400);
+        assertThat(
+                        jdbc.sql("SELECT state FROM claim_application WHERE id=?")
+                                .param(id)
+                                .query(String.class)
+                                .single())
+                .isEqualTo("reviewing");
+        assertThat(
+                        jdbc.sql("SELECT owner_id FROM scholar_portal WHERE id=?")
+                                .param(portal)
+                                .query(UUID.class)
+                                .optional())
+                .isEmpty();
+        JsonNode rejected =
+                json(
+                        write(
+                                reviewer,
+                                post(path),
+                                UUID.randomUUID(),
+                                decision(4, "rejected", false, "  机构主页无法证实申请人身份  ")),
+                        200);
+        assertThat(rejected.get("state").asString()).isEqualTo("rejected");
+        assertThat(rejected.get("decision_reason").asString()).isEqualTo("机构主页无法证实申请人身份");
+    }
+
+    @Test
+    void concurrentReviewersAndWithdrawalsAcceptOnlyTheFirstDecision() throws Exception {
+        User secondReviewer = user(true);
+        UUID id = reviewing(me, portal);
+        String path = ROOT + "/" + id + "/decisions";
+        var gate = new CyclicBarrier(2);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first =
+                    pool.submit(
+                            () -> {
+                                gate.await(10, TimeUnit.SECONDS);
+                                return write(
+                                                reviewer,
+                                                post(path),
+                                                UUID.randomUUID(),
+                                                decision(4, "approved", true, null))
+                                        .andReturn()
+                                        .getResponse()
+                                        .getStatus();
+                            });
+            var second =
+                    pool.submit(
+                            () -> {
+                                gate.await(10, TimeUnit.SECONDS);
+                                return write(
+                                                secondReviewer,
+                                                post(path),
+                                                UUID.randomUUID(),
+                                                decision(4, "approved", true, null))
+                                        .andReturn()
+                                        .getResponse()
+                                        .getStatus();
+                            });
+            assertThat(List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(200, 409);
+        }
+        assertThat(
+                        jdbc.sql(
+                                        "SELECT count(*) FROM notification_event WHERE target_id=? AND status='approved'")
+                                .param(id)
+                                .query(Long.class)
+                                .single())
+                .isEqualTo(1);
+        json(
+                write(
+                        me,
+                        post(ROOT + "/" + id + "/withdrawals"),
+                        UUID.randomUUID(),
+                        versionCheck(4)),
+                409);
+
+        UUID otherPortal = portal();
+        UUID withdrawn = reviewing(other, otherPortal);
+        json(
+                write(
+                        other,
+                        post(ROOT + "/" + withdrawn + "/withdrawals"),
+                        UUID.randomUUID(),
+                        versionCheck(4)),
+                200);
+        json(
+                write(
+                        reviewer,
+                        post(ROOT + "/" + withdrawn + "/decisions"),
+                        UUID.randomUUID(),
+                        decision(4, "approved", true, null)),
+                409);
+        assertThat(
+                        jdbc.sql("SELECT owner_id FROM scholar_portal WHERE id=?")
+                                .param(otherPortal)
+                                .query(UUID.class)
+                                .optional())
+                .isEmpty();
+    }
+
+    @Test
+    void applicantCannotGainTwoPortalManagementGrants() throws Exception {
+        UUID first = reviewing(me, portal);
+        UUID secondPortal = portal();
+        UUID second = reviewing(me, secondPortal);
+        json(
+                write(
+                        reviewer,
+                        post(ROOT + "/" + first + "/decisions"),
+                        UUID.randomUUID(),
+                        decision(4, "approved", true, null)),
+                200);
+        json(
+                write(
+                        reviewer,
+                        post(ROOT + "/" + second + "/decisions"),
+                        UUID.randomUUID(),
+                        decision(4, "approved", true, null)),
+                409);
+        assertThat(
+                        jdbc.sql("SELECT state FROM claim_application WHERE id=?")
+                                .param(second)
+                                .query(String.class)
+                                .single())
+                .isEqualTo("reviewing");
+        assertThat(
+                        jdbc.sql("SELECT owner_id FROM scholar_portal WHERE id=?")
+                                .param(secondPortal)
+                                .query(UUID.class)
+                                .optional())
+                .isEmpty();
+    }
+
+    @Test
+    void auditWriteFailureRollsBackGrantAndCanBeRetried() throws Exception {
+        UUID id = reviewing(me, portal);
+        UUID key = UUID.randomUUID();
+        ObjectNode body = decision(4, "approved", true, null);
+        try (Connection admin = db.openMigrationConnection();
+                Statement statement = admin.createStatement()) {
+            statement.execute(
+                    """
+                    CREATE FUNCTION scholar.reject_claim_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN
+                      IF NEW.object_type='claim' AND NEW.object_id='%s'::uuid AND NEW.action='approved'
+                      THEN RAISE EXCEPTION 'injected audit failure'
+                        USING ERRCODE='23502', SCHEMA='scholar', TABLE='audit_log';
+                      END IF;
+                      RETURN NEW;
+                    END$$
+                    """
+                            .formatted(id));
+            statement.execute(
+                    "CREATE TRIGGER reject_claim_audit BEFORE INSERT ON scholar.audit_log "
+                            + "FOR EACH ROW EXECUTE FUNCTION scholar.reject_claim_audit()");
+            try {
+                JsonNode failure =
+                        json(write(reviewer, post(ROOT + "/" + id + "/decisions"), key, body), 500);
+                assertThat(failure.get("code").asString()).isEqualTo("AUDIT_WRITE_FAILED");
+                assertThat(
+                                jdbc.sql("SELECT state FROM claim_application WHERE id=?")
+                                        .param(id)
+                                        .query(String.class)
+                                        .single())
+                        .isEqualTo("reviewing");
+                assertThat(
+                                jdbc.sql("SELECT owner_id FROM scholar_portal WHERE id=?")
+                                        .param(portal)
+                                        .query(UUID.class)
+                                        .optional())
+                        .isEmpty();
+                assertThat(
+                                jdbc.sql(
+                                                "SELECT count(*) FROM notification_event WHERE target_id=?")
+                                        .param(id)
+                                        .query(Long.class)
+                                        .single())
+                        .isZero();
+            } finally {
+                statement.execute("DROP TRIGGER reject_claim_audit ON scholar.audit_log");
+                statement.execute("DROP FUNCTION scholar.reject_claim_audit()");
+            }
+        }
+        json(write(reviewer, post(ROOT + "/" + id + "/decisions"), key, body), 200);
     }
 }

@@ -3,7 +3,7 @@
  * Do not make direct changes to the file.
  */
 
-// 接口定义文件摘要 (SHA-256) d6b6c2982799fb0832829a1def55313f00a7fd6ba5bf0a2ea4a137d2415655e1
+// 接口定义文件摘要 (SHA-256) d310a85a38377b076c4ca648a542fffaabc1acf7a4bb30ff4ff7abf8727204f5
 
 export interface paths {
   '/sessions': {
@@ -437,7 +437,7 @@ export interface paths {
     put?: never
     /**
      * 批准或驳回认领
-     * @description 仅能办理他人处于 reviewing 的申请。批准前确认已核验证据。驳回原因去除首尾空白后至少 10 个字符。决定、授权、操作记录、站内事件和投递待办同次提交。
+     * @description 仅能办理他人处于 reviewing 的申请。批准前确认已核验证据。驳回原因去除首尾空白后至少 10 个字符。决定、授权、操作记录和站内事件同次提交；配置外部通知渠道后，投递待办也同次提交。
      */
     post: operations['decideClaim']
     delete?: never

@@ -148,6 +148,19 @@ public interface Claims {
 
     Receipt withdraw(Actor actor, UUID applicationId, long expectedVersion, UUID requestId);
 
+    /** 审核权限与申请归属在每次请求时核对，版本在同一事务中锁定。 */
+    void authorizeReview(Actor actor, UUID applicationId);
+
+    long lockReviewVersion(Actor actor, UUID applicationId);
+
+    Receipt decideClaim(
+            Actor actor,
+            UUID applicationId,
+            long expectedVersion,
+            State decision,
+            String reason,
+            UUID requestId);
+
     Attachment addAttachment(
             Actor actor,
             UUID applicationId,

@@ -1,0 +1,390 @@
+{
+  "artifacts": {
+    "docs/开发约定/来源登记.json": "a92bf712fdabc72e498ecba2fe5d538d6ac9917e49d786ca3b605337bf99dc93",
+    "tests/fixtures/demo/openalex-trial-100.json": "2e8a9309d57a7c55214b8aa76ed8a516904b9da36de13584720023f0fef1ac2b",
+    "tests/fixtures/imports/approved/D02-dblp.csv": "2c9be542d057fc42cf543ef1198888cad54a09fcc2e06ccf5658115ba36f053e",
+    "tests/fixtures/imports/approved/manifest.json": "308240024e06390be864368c0d077360ac142df43d567302e3c0165eb35502a5",
+    "tests/fixtures/imports/simulated/manifest.json": "033b8d134d43235ad623589a5e34d21f8eb436415208ab369846c430d57913a7",
+    "tests/fixtures/performance/manifest.json": "ca2c05e2cdc275ea678a092a710de5dab0487151d5fc4e78f0588659d67b849e",
+    "tests/fixtures/sources/public.json": "40cdf909bf97bff70b2292f858cca9ad8e0f306513a95dd19c7d342911f33df9"
+  },
+  "cloud_demo_plan": {
+    "dataset": "demo",
+    "isolation_policy": "真实成果与模拟学者严格分开，模拟记录与虚拟人物均标注模拟属性，验收时分别统计真实与模拟数量",
+    "planned_total_by_type": {
+      "award": 200,
+      "paper": 10100,
+      "patent": 500,
+      "project": 500
+    },
+    "planned_total_deduplicated": 11300,
+    "real_verified_composition": {
+      "d01_openalex_papers": 100,
+      "d02_dblp_baseline_records": 1,
+      "d02_dblp_cloud_target_range": [
+        2000,
+        5000
+      ],
+      "note": "D02 与 D01 按规范化 DOI 合并去重，不直接将两处来源数量相加",
+      "simulated": false
+    },
+    "rebuild_steps": [
+      {
+        "command": "python scripts/data/demo_plan.py check",
+        "description": "使用 tests/fixtures/sources/public.json 与 tests/fixtures/demo/openalex-trial-100.json 验证 D01/D03 试读及来源桶写入",
+        "phase": "CLOUD-10",
+        "step": 1
+      },
+      {
+        "command": "python scripts/data/import_preparation.py dblp --snapshot <DBLP_XML_GZ> --dtd <DBLP_DTD> --papers tests/fixtures/demo/openalex-trial-100.json --output-dir .local/demo/approved",
+        "description": "核对本地/云端受控导入文件，从完整 DBLP 2024-11-04 快照提取交集，并准备模拟目录文件",
+        "phase": "CLOUD-10",
+        "step": 2
+      },
+      {
+        "command": "python scripts/data/import_preparation.py simulated --output-dir .local/demo/simulated",
+        "description": "生成模拟项目、专利与奖励导入文件（D05-D07 停用来源走模拟流程）",
+        "phase": "CLOUD-10",
+        "step": 3
+      },
+      {
+        "command": "python scripts/data/generate.py performance --output-dir .local/demo/fixtures && python scripts/data/validate.py performance --output-dir .local/demo/fixtures",
+        "description": "生成并校验 10,000 项性能/演示模拟基线（需先确认目标库为云端演示环境且独立记录真实与模拟计数）",
+        "phase": "CLOUD-15",
+        "step": 4
+      }
+    ],
+    "simulated_composition": {
+      "baseline_generator": {
+        "faker_version": "37.4.0",
+        "locale": "zh_CN",
+        "performance_baseline_counts": {
+          "award": 600,
+          "paper": 7000,
+          "patent": 1200,
+          "project": 1200
+        },
+        "reference_time": "2026-12-31T00:00:00Z",
+        "seed": 20261231,
+        "simulated_import_files": {
+          "D05": {
+            "bytes": 351,
+            "file": "D05-projects.jsonl",
+            "file_kind": "jsonl",
+            "record_count": 1,
+            "sha256": "4ad900695ce1087c2d7dcd8a2e0d682b846445bec794ad9c0c48440f5b41d098"
+          },
+          "D06": {
+            "bytes": 798,
+            "file": "D06-patents.jsonl",
+            "file_kind": "jsonl",
+            "record_count": 2,
+            "sha256": "a91816d2fbbe5c957d16624b2f2c0371a5dbbcf012f83c11bdbbf21053b9c839"
+          },
+          "D07": {
+            "bytes": 470,
+            "file": "D07-awards.jsonl",
+            "file_kind": "jsonl",
+            "record_count": 1,
+            "sha256": "2c6b1774463e67025dd17bb2ad8c020edf76a9d3ede1281f6392631b13b1892e"
+          }
+        }
+      },
+      "planned_counts_by_type": {
+        "award": 200,
+        "paper": 10000,
+        "patent": 500,
+        "project": 500
+      },
+      "simulated": true
+    }
+  },
+  "format_version": "1.0",
+  "issue": 109,
+  "sources": {
+    "pending_or_manual": [
+      {
+        "code": "D04",
+        "default_enabled": false,
+        "endpoint": "人工核验申请人提供的 ORCID iD",
+        "fallback": "仅在认领审核时由审核人按申请人提供的 iD 查阅公开档案，演练使用 tests/fixtures/sources/mock/manual.json",
+        "min_interval_ms": 1000,
+        "mode": "人工核验",
+        "source_name": "D04 ORCID 公开档案",
+        "status": "人工核验专用（禁止采集任务）"
+      },
+      {
+        "code": "D05",
+        "default_enabled": false,
+        "endpoint": "文件导入，按资助机构与批准号核对获准的结题目录",
+        "fallback": "使用 tests/fixtures/imports/simulated/D05-projects.jsonl 与模拟 demo 集提供 500 项模拟项目",
+        "min_interval_ms": 1000,
+        "mode": "文件导入",
+        "source_name": "D05 国家自然科学基金项目",
+        "status": "待验证（缺少导入和展示许可，保持停用）"
+      },
+      {
+        "code": "D06",
+        "default_enabled": false,
+        "endpoint": "文件导入，按地区与申请号核对公布公告目录",
+        "fallback": "使用 tests/fixtures/imports/simulated/D06-patents.jsonl 与模拟 demo 集提供 500 项模拟专利",
+        "min_interval_ms": 1000,
+        "mode": "文件导入",
+        "source_name": "D06 专利公布公告",
+        "status": "待验证（缺少批量导入和展示许可，保持停用）"
+      },
+      {
+        "code": "D07",
+        "default_enabled": false,
+        "endpoint": "文件导入，按颁奖机构、年度与版本核对名单及更正",
+        "fallback": "使用 tests/fixtures/imports/simulated/D07-awards.jsonl 与模拟 demo 集提供 200 项模拟奖励",
+        "min_interval_ms": 1000,
+        "mode": "文件导入",
+        "source_name": "D07 科技奖励目录",
+        "status": "待验证（缺少名单导入和展示许可，保持停用）"
+      },
+      {
+        "code": "D08",
+        "default_enabled": false,
+        "endpoint": "人工核验申请人提供的机构主页",
+        "fallback": "仅在取得申请网址并核实条款后人工核对，演练使用 tests/fixtures/sources/mock/manual.json",
+        "min_interval_ms": 1000,
+        "mode": "人工核验",
+        "source_name": "D08 高校与科研机构公开主页",
+        "status": "待验证（缺少具体站点与条款，保持停用）"
+      }
+    ],
+    "verified": [
+      {
+        "cloud_strategy": "匿名仅允许 cursor=* 首页；配置 SF_OPENALEX_API_KEY 后可按 next_cursor 翻页并按限定范围 full 重读",
+        "code": "D01",
+        "default_enabled": false,
+        "endpoint": "https://api.openalex.org/works",
+        "min_interval_ms": 1000,
+        "mode": "自动读取",
+        "source_name": "D01 OpenAlex 作品",
+        "status": "已验证（首批 100 条试读、重读与核对完成）"
+      },
+      {
+        "cloud_strategy": "运行环境准备 911 MB 完整快照并核对 MD5 后，使用 import_preparation.py dblp 提取与 D01 交集的 2,000 至 5,000 条",
+        "code": "D02",
+        "default_enabled": false,
+        "endpoint": "文件导入，快照 DOI 10.4230/dblp.xml.2024-11-04 转换为 CSV 或 JSON Lines",
+        "min_interval_ms": 1000,
+        "mode": "文件导入",
+        "source_name": "D02 DBLP 计算机书目",
+        "status": "已验证（2024-11-04 快照 CC0 许可与筛选管道已核对）"
+      },
+      {
+        "cloud_strategy": "遵守每秒上限 5 次与并发 1，仅核对书目事实，不保存摘要和全文",
+        "code": "D03",
+        "default_enabled": false,
+        "endpoint": "https://api.crossref.org/works",
+        "min_interval_ms": 1000,
+        "mode": "自动读取",
+        "source_name": "D03 Crossref 出版登记",
+        "status": "已验证（按 DOI 单条公开核对）"
+      }
+    ]
+  },
+  "task": "QA-05",
+  "trial_verification": {
+    "d01_summary": {
+      "forbidden_key_hits": 0,
+      "missing_doi_count": 2,
+      "missing_orcid_record_count": 68,
+      "multi_author_count": 100,
+      "multi_institution_count": 89,
+      "reader_compatible_count": 100,
+      "record_count": 100,
+      "represented_institutions": [
+        "I183067930",
+        "I20231570",
+        "I63966007",
+        "I74973139",
+        "I76130692",
+        "I881766915",
+        "I95457486",
+        "I97018004",
+        "I99065089"
+      ],
+      "represented_subfields": [
+        "C107457646",
+        "C115903868",
+        "C154945302",
+        "C31258907",
+        "C38652104",
+        "C77088390"
+      ],
+      "unique_ids": 100,
+      "year_max": 2025,
+      "year_min": 2020
+    },
+    "directory_cross_check": {
+      "approved_dblp_has_baseline_doi": true,
+      "baseline_doi": "10.1145/3442188.3445922",
+      "live_d01_baseline_id_matched": true,
+      "live_d03_baseline_doi_matched": true,
+      "live_d03_published_precision": [
+        [
+          2021,
+          3
+        ]
+      ],
+      "public_json_d01_d03_doi_matched": true,
+      "trial_crossref_spot_checks": [
+        {
+          "crossref_doi": "10.1109/iccv48922.2021.00986",
+          "crossref_title_present": true,
+          "doi": "10.1109/iccv48922.2021.00986",
+          "doi_matched": true,
+          "openalex_id": "https://openalex.org/W3138516171"
+        },
+        {
+          "crossref_doi": "10.1038/s41586-020-2649-2",
+          "crossref_title_present": true,
+          "doi": "10.1038/s41586-020-2649-2",
+          "doi_matched": true,
+          "openalex_id": "https://openalex.org/W3035965352"
+        }
+      ]
+    },
+    "reread_check": {
+      "drifted_ids": [],
+      "exact_projected_digest_matches": 100,
+      "exact_raw_digest_matches": 100,
+      "missing_on_reread": [],
+      "reread_requested": 100,
+      "reread_returned": 100
+    },
+    "sampling_meta": {
+      "batch_count": 15,
+      "batches": [
+        {
+          "concept_id": "C154945302",
+          "english_name": "Artificial intelligence",
+          "fetched_count": 25,
+          "kind": "subfield",
+          "name": "人工智能",
+          "total_hits": 243242
+        },
+        {
+          "concept_id": "C115903868",
+          "english_name": "Software engineering",
+          "fetched_count": 25,
+          "kind": "subfield",
+          "name": "软件工程",
+          "total_hits": 9556
+        },
+        {
+          "concept_id": "C77088390",
+          "english_name": "Database",
+          "fetched_count": 25,
+          "kind": "subfield",
+          "name": "数据库",
+          "total_hits": 15878
+        },
+        {
+          "concept_id": "C31258907",
+          "english_name": "Computer network",
+          "fetched_count": 25,
+          "kind": "subfield",
+          "name": "计算机网络",
+          "total_hits": 26772
+        },
+        {
+          "concept_id": "C38652104",
+          "english_name": "Computer security",
+          "fetched_count": 25,
+          "kind": "subfield",
+          "name": "计算机安全",
+          "total_hits": 31037
+        },
+        {
+          "concept_id": "C107457646",
+          "english_name": "Human–computer interaction",
+          "fetched_count": 25,
+          "kind": "subfield",
+          "name": "人机交互",
+          "total_hits": 24788
+        },
+        {
+          "country_code": "CN",
+          "fetched_count": 10,
+          "institution_id": "I20231570",
+          "kind": "institution",
+          "name": "Peking University",
+          "total_hits": 55645
+        },
+        {
+          "country_code": "CN",
+          "fetched_count": 10,
+          "institution_id": "I99065089",
+          "kind": "institution",
+          "name": "Tsinghua University",
+          "total_hits": 98663
+        },
+        {
+          "country_code": "CN",
+          "fetched_count": 10,
+          "institution_id": "I76130692",
+          "kind": "institution",
+          "name": "Zhejiang University",
+          "total_hits": 85245
+        },
+        {
+          "country_code": "CN",
+          "fetched_count": 10,
+          "institution_id": "I881766915",
+          "kind": "institution",
+          "name": "Nanjing University",
+          "total_hits": 31161
+        },
+        {
+          "country_code": "CN",
+          "fetched_count": 10,
+          "institution_id": "I183067930",
+          "kind": "institution",
+          "name": "Shanghai Jiao Tong University",
+          "total_hits": 80377
+        },
+        {
+          "country_code": "US",
+          "fetched_count": 10,
+          "institution_id": "I63966007",
+          "kind": "institution",
+          "name": "Massachusetts Institute of Technology",
+          "total_hits": 46013
+        },
+        {
+          "country_code": "US",
+          "fetched_count": 10,
+          "institution_id": "I97018004",
+          "kind": "institution",
+          "name": "Stanford University",
+          "total_hits": 56806
+        },
+        {
+          "country_code": "US",
+          "fetched_count": 10,
+          "institution_id": "I74973139",
+          "kind": "institution",
+          "name": "Carnegie Mellon University",
+          "total_hits": 32788
+        },
+        {
+          "country_code": "US",
+          "fetched_count": 10,
+          "institution_id": "I95457486",
+          "kind": "institution",
+          "name": "University of California, Berkeley",
+          "total_hits": 44711
+        }
+      ],
+      "cross_batch_duplicates": 37,
+      "raw_rows_fetched": 240,
+      "remaining_usd_after_fetch": "0.0653"
+    }
+  },
+  "verified_at": "2026-12-28T15:55:22Z"
+}

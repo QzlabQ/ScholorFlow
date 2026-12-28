@@ -195,6 +195,12 @@ class PortalManagementIT {
         JsonNode saved = write(owner, patch(path), key, body, 200);
         assertThat(saved.path("version").asLong()).isEqualTo(version + 1);
         assertThat(saved.at("/field_policy/show_orcid").asBoolean()).isTrue();
+        assertThat(
+                        jdbc.sql("SELECT result_ref FROM request_receipt WHERE request_key=?")
+                                .param(key)
+                                .query(String.class)
+                                .single())
+                .doesNotContain("简介");
         assertThat(write(owner, patch(path), key, body, 200).path("version").asLong())
                 .isEqualTo(version + 1);
         assertThat(

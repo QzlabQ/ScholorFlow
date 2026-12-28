@@ -14,6 +14,7 @@ import org.scholarflow.common.api.RequestContext;
 import org.scholarflow.portal.api.PortalManagement;
 import org.scholarflow.portal.api.PortalReads;
 import org.scholarflow.portal.api.PublicPortals;
+import org.scholarflow.web.application.PortalResults;
 import org.scholarflow.web.application.RequestFingerprint;
 import org.scholarflow.web.application.WriteReceipts;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -25,7 +26,6 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
 
 @RestController
 @RequestMapping("/api/v1/portals/{portal_id}")
@@ -36,7 +36,7 @@ final class PortalController {
     private final PortalManagement management;
     private final WriteReceipts receipts;
     private final RequestFingerprint fingerprints;
-    private final ObjectMapper mapper;
+    private final PortalResults results;
 
     PortalController(
             PortalReads portals,
@@ -44,13 +44,13 @@ final class PortalController {
             PortalManagement management,
             WriteReceipts receipts,
             RequestFingerprint fingerprints,
-            ObjectMapper mapper) {
+            PortalResults results) {
         this.portals = portals;
         this.publicPortals = publicPortals;
         this.management = management;
         this.receipts = receipts;
         this.fingerprints = fingerprints;
-        this.mapper = mapper;
+        this.results = results;
     }
 
     @GetMapping
@@ -148,10 +148,12 @@ final class PortalController {
                         ignored ->
                                 new WriteReceipts.Result(
                                         200,
-                                        mapper.writeValueAsString(
+                                        results.saveSettings(
+                                                owner,
+                                                key,
                                                 management.editSettings(
                                                         portal, owner, checkedPolicy, display))));
-        return mapper.readValue(result.result().reference(), PortalManagement.Settings.class);
+        return results.settings(owner, key, result.result().reference());
     }
 
     @GetMapping("/items")
@@ -205,15 +207,16 @@ final class PortalController {
                         ignored ->
                                 new WriteReceipts.Result(
                                         200,
-                                        mapper.writeValueAsString(
+                                        results.saveItem(
+                                                owner,
+                                                key,
                                                 management.saveItem(
                                                         portal,
                                                         work,
                                                         owner,
                                                         visibility,
                                                         display))));
-        return Map.of(
-                "item", mapper.readValue(result.result().reference(), PortalManagement.Item.class));
+        return Map.of("item", results.item(owner, key, result.result().reference()));
     }
 
     private WriteReceipts.Principal principal(UUID portal, UUID owner) {

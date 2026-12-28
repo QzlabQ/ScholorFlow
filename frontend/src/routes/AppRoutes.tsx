@@ -8,14 +8,27 @@ import { workspacePages } from './workspacePages'
 import { WorkspacePreview } from './WorkspacePreview'
 
 const CorrectionsRoute = lazy(() => import('./CorrectionsRoute'))
+const ScholarPortalPage = lazy(() =>
+  import('@/features/scholar/ScholarPortalPage').then((module) => ({
+    default: module.ScholarPortalPage,
+  })),
+)
 
 export function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={<PublicSearchPage />} />
       <Route path="/achievements/:id" element={<PublicDetailPage kind="achievement" />} />
-      <Route path="/scholars/:id" element={<PublicDetailPage kind="scholar" />} />
+      <Route path="/scholar-records/:id" element={<PublicDetailPage kind="scholar" />} />
       <Route path="/institutions/:id" element={<PublicDetailPage kind="institution" />} />
+      <Route
+        path="/scholars/:portalId"
+        element={
+          <Suspense fallback={<LoadingState label="正在加载学者门户" />}>
+            <ScholarPortalPage />
+          </Suspense>
+        }
+      />
       <Route
         path="/corrections"
         element={

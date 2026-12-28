@@ -744,6 +744,8 @@ paths:
                 claimed: false
                 version: 1
                 visible_count: 1
+                orcid_display_status: missing
+                research_area_display_status: missing
                 updated_at: '2026-11-15T09:30:00+08:00'
         '400':
           $ref: '#/components/responses/E400'
@@ -6160,6 +6162,14 @@ components:
           format: uuid
         scholar:
           $ref: '#/components/schemas/Scholar'
+        orcid_display_status:
+          type: string
+          enum: [public, missing, protected]
+          description: ORCID 的公开状态；missing 表示未提供，protected 表示已有资料但不公开。
+        research_area_display_status:
+          type: string
+          enum: [public, missing, protected]
+          description: 研究方向的公开状态；missing 表示未提供，protected 表示已有资料但不公开。
         claimed:
           type: boolean
         version:
@@ -6182,6 +6192,8 @@ components:
       - schema_version
       - portal_id
       - scholar
+      - orcid_display_status
+      - research_area_display_status
       - claimed
       - version
       - visible_count

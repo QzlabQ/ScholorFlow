@@ -1,6 +1,6 @@
 import { isProfileEdit } from 'virtual:api-responses'
 import type { components } from './generated/schema'
-import { mockStatistics } from './mockStatistics'
+import { mockNetwork, mockStatistics } from './mockStatistics'
 
 export type MockScenario = 'success' | 'expired' | 'conflict' | 'unavailable'
 type Schema = components['schemas']
@@ -12,6 +12,7 @@ type Payload =
   | Schema['Suggestions']
   | Schema['Statistics']
   | Schema['Ranking']
+  | Schema['Network']
   | Schema['WorkDetail']
   | Schema['ScholarDetail']
   | Schema['InstitutionDetail']
@@ -252,6 +253,9 @@ export function createMockFetch(scenario: MockScenario): typeof fetch {
     }
     if (route === 'GET /api/v1/statistics' || route === 'GET /api/v1/statistics/institutions') {
       return respond(200, { ...meta, ...mockStatistics(url, works) })
+    }
+    if (route === 'GET /api/v1/statistics/collaborations') {
+      return respond(200, { ...meta, ...mockNetwork(url, works) })
     }
     if (route === 'GET /api/v1/suggestions') {
       const needle = (url.searchParams.get('q') ?? '').toLocaleLowerCase('zh-CN')

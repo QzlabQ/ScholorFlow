@@ -3,6 +3,101 @@ import type { components } from './generated/schema'
 type Schema = components['schemas']
 type Work = Schema['Work']
 
+export function mockNetwork(
+  url: URL,
+  works: Work[],
+): Omit<Schema['Network'], 'request_id' | 'schema_version'> {
+  const params = url.searchParams
+  const from = Number(params.get('year_from'))
+  const to = Number(params.get('year_to'))
+  const domains = params.getAll('domain_id')
+  const institutions = params.getAll('institution_id')
+  const authors = params.getAll('author_id')
+  const minWeight = Number(params.get('min_weight') ?? 1)
+  const nodeLimit = Number(params.get('node_limit') ?? 100)
+  const rows = works
+    .filter(
+      (work) =>
+        work.type === 'paper' &&
+        work.visibility === 'public' &&
+        (!from || (work.year !== null && work.year >= from)) &&
+        (!to || (work.year !== null && work.year <= to)) &&
+        (!domains.length || work.domains.some((item) => domains.includes(item.id))) &&
+        (!institutions.length || work.institutions.some((item) => institutions.includes(item.id))),
+    )
+    .filter(
+      (work, index, selected) =>
+        selected.findIndex((item) => item.achievement_id === work.achievement_id) === index,
+    )
+    .filter(
+      (work) =>
+        !authors.length ||
+        work.authors.some((author) => author.scholar_id && authors.includes(author.scholar_id)),
+    )
+  const names = new Map<string, string>()
+  const weights = new Map<string, number>()
+  for (const work of rows) {
+    const people = new Map<string, string>()
+    for (const author of work.authors)
+      if (author.scholar_id) people.set(author.scholar_id, author.raw_name)
+    const ids = Array.from(people.keys()).sort()
+    for (const [id, name] of people) names.set(id, name)
+    for (let i = 0; i < ids.length; i++)
+      for (let j = i + 1; j < ids.length; j++) {
+        const key = `${ids[i]}|${ids[j]}`
+        weights.set(key, (weights.get(key) ?? 0) + 1)
+      }
+  }
+  const candidates = Array.from(weights, ([key, weight]) => {
+    const [first_id, second_id] = key.split('|') as [string, string]
+    return { first_id, second_id, weight }
+  }).sort(
+    (a, b) =>
+      b.weight - a.weight ||
+      a.first_id.localeCompare(b.first_id) ||
+      a.second_id.localeCompare(b.second_id),
+  )
+  const selected = new Set<string>()
+  const edges: Schema['Network']['edges'] = []
+  let truncated = false
+  for (const edge of candidates) {
+    if (edge.weight < minWeight) {
+      truncated = true
+      continue
+    }
+    const next = new Set([...selected, edge.first_id, edge.second_id])
+    if (next.size > nodeLimit) {
+      truncated = true
+      continue
+    }
+    selected.add(edge.first_id)
+    selected.add(edge.second_id)
+    edges.push(edge)
+  }
+  return {
+    sample_count: rows.length,
+    data_version: 7,
+    updated_at: '2026-11-15T10:00:00+08:00',
+    calculated_at: '2026-11-15T10:01:00+08:00',
+    method: '按公开论文编号去重，论文内每对已确认学者计一次。',
+    nodes: Array.from(selected)
+      .sort()
+      .map((id) => ({ id, name: names.get(id) ?? id })),
+    edges,
+    truncated,
+    low_sample: rows.length < 5,
+    min_weight: minWeight,
+    node_limit: nodeLimit,
+    filters: {
+      ...(from ? { year_from: from } : {}),
+      ...(to ? { year_to: to } : {}),
+      ...(domains.length ? { domain_id: domains } : {}),
+      ...(institutions.length ? { institution_id: institutions } : {}),
+      ...(authors.length ? { author_id: authors } : {}),
+    },
+  }
+}
+
 // 仅模拟统计页使用的单维查询。示例中 2022 年已核实为空，2023 年缺少覆盖依据。
 export function mockStatistics(url: URL, works: Work[]) {
   const params = url.searchParams

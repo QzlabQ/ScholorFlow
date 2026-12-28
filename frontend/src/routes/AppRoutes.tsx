@@ -12,6 +12,7 @@ import { canVisit, workspacePages, type WorkspacePage } from './workspacePages'
 import { WorkspacePreview } from './WorkspacePreview'
 
 const CorrectionsRoute = lazy(() => import('./CorrectionsRoute'))
+const ClaimsRoute = lazy(() => import('./ClaimsRoute'))
 const StatisticsPage = lazy(() => import('@/features/statistics/StatisticsPage'))
 const ScholarPortalPage = lazy(() =>
   import('@/features/scholar/ScholarPortalPage').then((module) => ({
@@ -114,9 +115,19 @@ export function AppRoutes() {
           <Route path="/register" element={<AuthPage mode="register" />} />
         </Route>
         <Route path="/workspace" element={<Workspace />} />
-        {workspacePages.map((page) => (
-          <Route key={page.to} path={page.to} element={<Workspace page={page} />} />
-        ))}
+        <Route
+          path="/researcher/claims"
+          element={
+            <Suspense fallback={<LoadingState label="正在加载认领申请" />}>
+              <ClaimsRoute />
+            </Suspense>
+          }
+        />
+        {workspacePages
+          .filter((page) => page.to !== '/researcher/claims')
+          .map((page) => (
+            <Route key={page.to} path={page.to} element={<Workspace page={page} />} />
+          ))}
       </Route>
       {import.meta.env.DEV && import.meta.env.VITE_API_MOCK && (
         <Route path="/dev/api" element={<ApiPreview />} />

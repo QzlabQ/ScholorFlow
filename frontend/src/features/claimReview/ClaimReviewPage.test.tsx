@@ -161,3 +161,64 @@ it('T-19 驳回时提交已核验证据与具体理由', async () => {
   )
   expect(await screen.findByText('状态 rejected')).toBeTruthy()
 })
+
+it('T-22 发送未完成时不能切换申请或筛选，失败后仅能重试原申请', async () => {
+  const anotherId = '00000000-0000-4000-8000-000000000007'
+  let rejectSend!: (error: ApiError) => void
+  const send = vi.fn(
+    () =>
+      new Promise<never>((_resolve, reject) => {
+        rejectSend = reject
+      }),
+  )
+  const prepare = vi.fn(() => ({ send }))
+  const claim = (id: string) => ({
+    application_id: id,
+    portal_id: portalId,
+    applicant_id: applicantId,
+    scholar_name: id === applicationId ? '林晓宁' : '陈晓宁',
+    state: 'reviewing' as const,
+    version: 4,
+    material_version: 1,
+    updated_at: at,
+    submitted_at: at,
+  })
+  const api = {
+    get: vi.fn(async (path, request) =>
+      path === '/claims'
+        ? { data: { items: [claim(applicationId), claim(anotherId)], total: 2 } }
+        : {
+            data: {
+              claim: claim(request.path.application_id),
+              statement: '申请本人门户',
+              evidence: { attachment_ids: [] },
+              history: [],
+            },
+          },
+    ),
+    prepare,
+  } as unknown as ReturnType<typeof createAppClient>
+  render(
+    <ClaimReviewPage
+      api={api}
+      account={{ account_id: reviewerId, login_name: 'reviewer', roles: ['reviewer'] }}
+      verify={async () => true}
+    />,
+  )
+  fireEvent.click(await screen.findByText(applicationId))
+  await screen.findByText('申请本人门户')
+  fireEvent.click(screen.getByRole('checkbox', { name: '已核验证据' }))
+  fireEvent.click(screen.getByRole('button', { name: '批准' }))
+  fireEvent.click(screen.getByRole('button', { name: '确认提交' }))
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+  expect(screen.getByRole('button', { name: /陈晓宁/ }).hasAttribute('disabled')).toBe(true)
+  expect(screen.getByRole('combobox', { name: '办理状态' }).hasAttribute('disabled')).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: /陈晓宁/ }))
+  expect(screen.getByText(`申请编号 ${applicationId} · 版本 4`)).toBeTruthy()
+  rejectSend(new ApiError(0, 'NETWORK_ERROR', crypto.randomUUID()))
+  await screen.findByRole('button', { name: '读取最新办理结果' })
+  fireEvent.click(screen.getByRole('button', { name: /陈晓宁/ }))
+  await screen.findByText(`申请编号 ${anotherId} · 版本 4`)
+  expect(screen.queryByRole('button', { name: '沿用原请求重试' })).toBeNull()
+  expect(prepare).toHaveBeenCalledTimes(1)
+})

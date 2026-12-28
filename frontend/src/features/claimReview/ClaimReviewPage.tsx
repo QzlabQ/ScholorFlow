@@ -42,6 +42,8 @@ export function ClaimReviewPage({
   const [retry, setRetry] = useState<{
     send: () => Promise<{ data: Receipt }>
     decision: Decision
+    applicationId: string
+    version: number
   } | null>(null)
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -147,6 +149,7 @@ export function ClaimReviewPage({
   }
 
   function choose(id: string) {
+    if (running.current) return
     detailGeneration.current++
     clearProofs()
     setSelected(id)
@@ -239,8 +242,16 @@ export function ClaimReviewPage({
     setConfirmation(decision)
   }
 
-  async function submit(decision: Decision, pending?: { send: () => Promise<{ data: Receipt }> }) {
+  async function submit(decision: Decision, pending?: NonNullable<typeof retry>) {
     if (!detail) return
+    if (
+      pending &&
+      (pending.applicationId !== selected || pending.version !== detail.claim.version)
+    ) {
+      setRetry(null)
+      setError('申请或版本已变化，请重新核对办理结果。')
+      return
+    }
     await run(async () => {
       if (!(await verify())) {
         setError('登录身份已变化，请重新进入审核页面。')
@@ -283,7 +294,12 @@ export function ClaimReviewPage({
           }
         } else if (cause instanceof ApiError && (cause.status === 0 || cause.status >= 500)) {
           setUncertain(true)
-          setRetry({ send: () => request.send(), decision })
+          setRetry({
+            send: () => request.send(),
+            decision,
+            applicationId: id,
+            version: detail.claim.version,
+          })
         }
       }
     })
@@ -303,6 +319,7 @@ export function ClaimReviewPage({
             aria-label="办理状态"
             className="mt-1 block w-full rounded border p-2"
             value={filter}
+            disabled={busy}
             onChange={(event) => {
               setFilter(event.target.value as Filter)
               setPage(1)
@@ -320,6 +337,7 @@ export function ClaimReviewPage({
             <li key={item.application_id}>
               <button
                 type="button"
+                disabled={busy}
                 className="w-full rounded border p-2 text-left"
                 onClick={() => choose(item.application_id)}
               >
@@ -338,11 +356,15 @@ export function ClaimReviewPage({
           ))}
         </ul>
         <div className="mt-4 flex gap-2">
-          <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+          <button type="button" disabled={busy || page <= 1} onClick={() => setPage(page - 1)}>
             上一页
           </button>
           <span>第 {page} 页</span>
-          <button type="button" disabled={page * 20 >= total} onClick={() => setPage(page + 1)}>
+          <button
+            type="button"
+            disabled={busy || page * 20 >= total}
+            onClick={() => setPage(page + 1)}
+          >
             下一页
           </button>
         </div>
@@ -367,15 +389,20 @@ export function ClaimReviewPage({
             读取最新办理结果
           </button>
         )}
-        {retry && !uncertain && !checkingResult && current?.claim.state === 'reviewing' && (
-          <button
-            type="button"
-            className="mb-3 ml-2 rounded border p-2"
-            onClick={() => void submit(retry.decision, retry)}
-          >
-            沿用原请求重试
-          </button>
-        )}
+        {retry &&
+          !uncertain &&
+          !checkingResult &&
+          current?.claim.state === 'reviewing' &&
+          retry.applicationId === current.claim.application_id &&
+          retry.version === current.claim.version && (
+            <button
+              type="button"
+              className="mb-3 ml-2 rounded border p-2"
+              onClick={() => void submit(retry.decision, retry)}
+            >
+              沿用原请求重试
+            </button>
+          )}
         {!selected ? (
           <p>请选择一项申请。</p>
         ) : !current ? (

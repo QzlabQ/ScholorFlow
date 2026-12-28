@@ -2,10 +2,14 @@ package org.scholarflow.portal.infrastructure;
 
 import static org.scholarflow.common.api.ApplicationError.Code.*;
 
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.scholarflow.common.api.ObjectReference;
 import org.scholarflow.portal.api.Claims;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
@@ -135,6 +139,121 @@ class JdbcClaims implements Claims {
     }
 
     @Override
+    public Receipt submitClaim(
+            Actor actor,
+            UUID applicationId,
+            long expectedDraftVersion,
+            UUID requestKey,
+            Submission submission) {
+        var current = receipt(applicationId);
+        if (current.state() != State.draft && current.state() != State.rejected)
+            throw new Failure(CONFLICT, "当前申请状态不允许提交");
+        if (current.draftVersion() != expectedDraftVersion)
+            throw new Failure(CONFLICT, "草稿已被修改，请重新读取后提交");
+        if (submission == null
+                || !submission.consent()
+                || submission.statement() == null
+                || submission.statement().isBlank()
+                || submission.evidence() == null
+                || (submission.evidence().orcid() == null
+                        && submission.evidence().institutionUrl() == null)) {
+            throw new Failure(INVALID_INPUT, "请补充说明、真实性确认及有效身份证明");
+        }
+        checkPortal(actor, current.portalId(), false);
+        verifySession(actor);
+        var evidence = submission.evidence();
+        var attachments = verifiedAttachments(actor, applicationId, evidence.attachmentIds());
+        int nextMaterial =
+                current.state() == State.draft
+                        ? current.materialVersion()
+                        : current.materialVersion() + 1;
+        List<String> refs = evidenceRefs(evidence, attachments);
+        jdbc.sql(
+                        """
+                        INSERT INTO claim_submission(
+                            application_id,applicant_id,material_version,request_key,
+                            statement,evidence_refs,orcid,institution_url,doi,consent)
+                        VALUES (:id,:applicant,:material,:key,:statement,
+                            ARRAY(SELECT jsonb_array_elements_text(CAST(:refs AS jsonb))),
+                            :orcid,:institution,:doi,:consent)
+                        """)
+                .param("id", applicationId)
+                .param("applicant", actor.accountId())
+                .param("material", nextMaterial)
+                .param("key", requestKey.toString())
+                .param("statement", submission.statement())
+                .param("refs", mapper.writeValueAsString(refs))
+                .param("orcid", evidence.orcid())
+                .param("institution", evidence.institutionUrl())
+                .param("doi", evidence.doi())
+                .param("consent", true)
+                .update();
+        for (int index = 0; index < attachments.size(); index++) {
+            jdbc.sql(
+                            """
+                            INSERT INTO submission_attachment(
+                                application_id,material_version,position_no,attachment_id)
+                            VALUES (:id,:material,:position,:attachment)
+                            """)
+                    .param("id", applicationId)
+                    .param("material", nextMaterial)
+                    .param("position", index + 1)
+                    .param("attachment", attachments.get(index))
+                    .update();
+        }
+        jdbc.sql(
+                        """
+                        UPDATE claim_application
+                        SET state='submitted',version=version+1,material_version=:material,
+                            statement=:statement,decision_reason=NULL,reviewer_id=NULL
+                        WHERE id=:id
+                        """)
+                .param("material", nextMaterial)
+                .param("statement", submission.statement())
+                .param("id", applicationId)
+                .update();
+        return receipt(applicationId);
+    }
+
+    @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Material getSubmission(Actor actor, UUID applicationId, int materialVersion) {
+        return queries.submission(
+                actor.accountId(), verifySession(actor), applicationId, materialVersion);
+    }
+
+    @Override
+    public Receipt withdraw(Actor actor, UUID applicationId, long expectedVersion, UUID requestId) {
+        verifySession(actor);
+        State state =
+                jdbc.sql(
+                                "SELECT state FROM claim_application WHERE id=? AND applicant_id=? FOR UPDATE")
+                        .params(applicationId, actor.accountId())
+                        .query(State.class)
+                        .optional()
+                        .orElseThrow(ClaimQueries::missing);
+        if (state != State.draft
+                && state != State.submitted
+                && state != State.verifying
+                && state != State.reviewing) {
+            throw new Failure(CONFLICT, "当前申请状态不允许撤回");
+        }
+        try {
+            jdbc.sql("SELECT decide_claim(?,?,?,'withdrawn',NULL,?)")
+                    .params(applicationId, expectedVersion, actor.accountId(), requestId)
+                    .query(Long.class)
+                    .single();
+        } catch (DataAccessException failure) {
+            if (failure.getMostSpecificCause() instanceof SQLException sql
+                    && "P0001".equals(sql.getSQLState())) {
+                throw new Failure(CONFLICT, "申请版本已变化，请重新读取后再试");
+            }
+            throw failure;
+        }
+        return receipt(applicationId);
+    }
+
+    @Override
     public Attachment addAttachment(
             Actor actor,
             UUID applicationId,
@@ -219,23 +338,36 @@ class JdbcClaims implements Claims {
                 .orElseThrow(ClaimQueries::missing);
     }
 
+    private List<UUID> verifiedAttachments(Actor actor, UUID id, List<UUID> attachments) {
+        if (attachments == null || attachments.isEmpty()) return List.of();
+        if (attachments.size() > 5 || Set.copyOf(attachments).size() != attachments.size())
+            throw new Failure(INVALID_INPUT, "附件数量或格式无效");
+        var found =
+                jdbc.sql(
+                                """
+                SELECT id FROM claim_attachment WHERE application_id=:id AND applicant_id=:owner
+                AND id IN (:ids)
+                """)
+                        .param("id", id)
+                        .param("owner", actor.accountId())
+                        .param("ids", attachments)
+                        .query(UUID.class)
+                        .list();
+        if (found.size() != attachments.size()) throw new Failure(INVALID_INPUT, "请使用本申请已上传的附件");
+        return attachments;
+    }
+
+    private static List<String> evidenceRefs(Evidence evidence, List<UUID> attachments) {
+        List<String> refs = new ArrayList<>();
+        if (evidence.orcid() != null) refs.add("orcid:" + evidence.orcid());
+        if (evidence.institutionUrl() != null) refs.add(evidence.institutionUrl());
+        if (evidence.doi() != null) refs.add("doi:" + evidence.doi());
+        for (UUID attachment : attachments) refs.add("attachment:" + attachment);
+        return refs;
+    }
+
     private void store(Actor actor, UUID id, Draft draft) {
-        var attachments = draft.evidence().attachmentIds();
-        if (attachments != null && !attachments.isEmpty()) {
-            var found =
-                    jdbc.sql(
-                                    """
-                    SELECT id FROM claim_attachment WHERE application_id=:id AND applicant_id=:owner
-                    AND id IN (:ids)
-                    """)
-                            .param("id", id)
-                            .param("owner", actor.accountId())
-                            .param("ids", attachments)
-                            .query(UUID.class)
-                            .list();
-            if (found.size() != attachments.size())
-                throw new Failure(INVALID_INPUT, "请使用本申请已上传的附件");
-        }
+        verifiedAttachments(actor, id, draft.evidence().attachmentIds());
         // draft_guard 负责递增草稿版本。申请版本和正式材料版本只在办理状态改变时推进。
         jdbc.sql(
                         """

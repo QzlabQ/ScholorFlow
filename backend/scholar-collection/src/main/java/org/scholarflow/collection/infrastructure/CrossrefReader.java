@@ -14,6 +14,8 @@ public final class CrossrefReader implements BibliographicReader {
     private static final String SOURCE = "D03 Crossref 出版登记";
     private static final String LICENSE = "Crossref 公开书目事实，仅摘录出版登记信息";
 
+    public record Item(RawRecord record, JsonNode raw) {}
+
     @Override
     public URI request(BibliographicQuery query) {
         if (!query.endpoint().getHost().equalsIgnoreCase("api.crossref.org")
@@ -32,6 +34,11 @@ public final class CrossrefReader implements BibliographicReader {
 
     @Override
     public BibliographicPage parse(JsonNode response, URI requestUri, Instant collectedAt) {
+        Item parsed = parseItem(response, requestUri, collectedAt);
+        return new BibliographicPage(List.of(parsed.record()), Optional.empty());
+    }
+
+    public Item parseItem(JsonNode response, URI requestUri, Instant collectedAt) {
         JsonNode work = response.path("message");
         if (work.isMissingNode() || !work.isObject())
             throw new IllegalArgumentException("Crossref message missing");
@@ -58,21 +65,20 @@ public final class CrossrefReader implements BibliographicReader {
         }
         Instant published = date(work.path("published")).orElse(collectedAt);
         var ids = List.of(ReaderSupport.doi(doi), ReaderSupport.sourceIdentifier(doi));
-        return new BibliographicPage(
-                List.of(
-                        new RawRecord(
-                                ReaderSupport.id(SOURCE, doi),
-                                new RawRecord.Source(
-                                        SOURCE, requestUri.toString(), collectedAt, LICENSE, doi),
-                                "paper",
-                                title,
-                                year(work),
-                                ids,
-                                authors,
-                                institutions,
-                                List.of(),
-                                1)),
-                Optional.empty());
+        return new Item(
+                new RawRecord(
+                        ReaderSupport.id(SOURCE, doi),
+                        new RawRecord.Source(
+                                SOURCE, requestUri.toString(), collectedAt, LICENSE, doi),
+                        "paper",
+                        title,
+                        year(work),
+                        ids,
+                        authors,
+                        institutions,
+                        List.of(),
+                        1),
+                work);
     }
 
     private static String year(JsonNode work) {

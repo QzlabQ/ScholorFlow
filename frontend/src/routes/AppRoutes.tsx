@@ -11,6 +11,7 @@ import { canVisit, workspacePages, type WorkspacePage } from './workspacePages'
 import { WorkspacePreview } from './WorkspacePreview'
 
 const CorrectionsRoute = lazy(() => import('./CorrectionsRoute'))
+const ClaimReviewRoute = lazy(() => import('./ClaimReviewRoute'))
 const StatisticsPage = lazy(() => import('@/features/statistics/StatisticsPage'))
 const ScholarPortalPage = lazy(() =>
   import('@/features/scholar/ScholarPortalPage').then((module) => ({
@@ -56,6 +57,12 @@ function Workspace({ page }: { page?: WorkspacePage }) {
       </PublicLayout>
     )
   }
+  if (page.to === '/admin/claims')
+    return (
+      <Suspense fallback={<LoadingState label="正在加载认领审核" />}>
+        <ClaimReviewRoute />
+      </Suspense>
+    )
   return <WorkspacePreview key={page.to} page={page} />
 }
 

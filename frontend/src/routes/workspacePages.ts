@@ -51,6 +51,13 @@ export const workspacePages = [
     status: '待审核',
   },
   {
+    to: '/admin/claims',
+    kind: 'admin',
+    title: '认领审核',
+    description: '核对申请证据与版本，办理批准或驳回。',
+    status: '待审核',
+  },
+  {
     to: '/admin/accounts',
     kind: 'admin',
     title: '账号管理',
@@ -66,6 +73,6 @@ export function canVisit(page: WorkspacePage, { roles }: Account) {
   if (page.kind === 'researcher') return roles.includes('researcher')
   if (roles.includes('admin')) return true
   if (page.to === '/admin/tasks') return roles.includes('collector')
-  if (page.to === '/admin/review') return roles.includes('reviewer')
+  if (page.to === '/admin/review' || page.to === '/admin/claims') return roles.includes('reviewer')
   return page.to === '/admin' && roles.some((role) => role !== 'researcher')
 }

@@ -4,6 +4,7 @@ import { createAppClient } from '@/app/api'
 import { ErrorState, LoadingState } from '@/components/ui'
 import { AuthPage, SessionProvider, useSession } from '@/features/auth'
 import { PublicLayout } from '@/layouts/PublicLayout'
+import { AdminLayout } from '@/layouts/WorkspaceLayout'
 import { ApiPreview } from './ApiPreview'
 import { PublicDetailPage } from './PublicDetailPage'
 import { PublicSearchPage } from './PublicSearchPage'
@@ -11,6 +12,7 @@ import { canVisit, workspacePages, type WorkspacePage } from './workspacePages'
 import { WorkspacePreview } from './WorkspacePreview'
 
 const CorrectionsRoute = lazy(() => import('./CorrectionsRoute'))
+const AchievementReviews = lazy(() => import('@/features/admin/AchievementReviews'))
 const StatisticsPage = lazy(() => import('@/features/statistics/StatisticsPage'))
 const ScholarPortalPage = lazy(() =>
   import('@/features/scholar/ScholarPortalPage').then((module) => ({
@@ -29,7 +31,7 @@ function Portal() {
 
 function Workspace({ page }: { page?: WorkspacePage }) {
   const location = useLocation()
-  const { loading, error, retry, account } = useSession()
+  const { loading, error, retry, account, api, verify } = useSession()
   if (loading) return <LoadingState label="正在确认登录状态" />
   if (error)
     return (
@@ -54,6 +56,20 @@ function Workspace({ page }: { page?: WorkspacePage }) {
           </Link>
         </main>
       </PublicLayout>
+    )
+  }
+  if (page.to === '/admin/review') {
+    return (
+      <AdminLayout title={page.title}>
+        <Suspense fallback={<LoadingState label="正在加载成果审核" />}>
+          <AchievementReviews
+            api={api}
+            verify={verify}
+            admin={account.roles.includes('admin')}
+            accountId={account.account_id}
+          />
+        </Suspense>
+      </AdminLayout>
     )
   }
   return <WorkspacePreview key={page.to} page={page} />

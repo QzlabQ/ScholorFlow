@@ -107,7 +107,7 @@ class CollectionRunnerIT {
                                 return ok(
                                         """
                                         {"meta":{"next_cursor":"c2"},"results":[
-                                          {"id":"https://openalex.org/W1","title":"Paper One","publication_year":2024,"doi":"https://doi.org/10.1000/oa-1"},
+                                          {"id":"https://openalex.org/W1","title":"Paper One","publication_year":2024,"doi":"https://doi.org/10.1000/oa-1","authorships":[{"author":{"display_name":"林甲"}}]},
                                           {"id":"https://openalex.org/W2","title":"   ","publication_year":2024}
                                         ]}""");
                             }
@@ -115,7 +115,7 @@ class CollectionRunnerIT {
                                 return ok(
                                         """
                                         {"meta":{"next_cursor":null},"results":[
-                                          {"id":"https://openalex.org/W3","title":"Missing Year"}
+                                          {"id":"https://openalex.org/W3","title":"Missing Year","authorships":[{"author":{"display_name":"周乙"}}]}
                                         ]}""");
                             }
                             return ok("{\"meta\":{\"next_cursor\":null},\"results\":[]}");

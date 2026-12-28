@@ -143,8 +143,9 @@ export function creationAttempt(api: Access['api'], body: DraftTask) {
           message: '查询存在相似结果，无法确认是否已创建，请先核对任务列表。',
         }
       return {
-        status: 'unchanged' as const,
-        message: '未查到同来源同名任务，创建结果仍未确认。如需重试，请沿用原请求键。',
+        status: 'unknown' as const,
+        message:
+          '未查到同来源同名任务，创建结果仍未确认。列表可能延迟更新，请稍后核对或联系管理员，暂勿重复创建。',
       }
     },
   }

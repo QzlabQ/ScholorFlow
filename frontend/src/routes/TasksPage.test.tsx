@@ -224,7 +224,7 @@ it('普通用户无权打开采集任务', async () => {
   setup('queued', 'normal', 'researcher')
   await screen.findByText('当前账号无权访问此页面')
 })
-it('全量任务要求范围，确认来源配置并按原键重试', async () => {
+it('全量任务要求范围，创建回执丢失且列表为空时仅可核对', async () => {
   const writes = setup('queued', 'network')
   await creation()
   click('创建任务')
@@ -232,8 +232,11 @@ it('全量任务要求范围，确认来源配置并按原键重试', async () =
   expect(writes).toHaveLength(0)
   fill('起始年份', '2020')
   click('创建任务')
-  fireEvent.click(await screen.findByText('重试原请求'))
-  await screen.findByText('已受理任务 ' + id)
+  await screen.findByText(/未查到同来源同名任务/)
+  expect(screen.queryByText('重试原请求')).toBeNull()
+  click('重新核对结果')
+  await screen.findByText(/未查到同来源同名任务/)
+  expect(screen.queryByText('重试原请求')).toBeNull()
   expect(writes[0]?.body).toEqual({
     name: '论文采集',
     mode: 'full',
@@ -242,7 +245,7 @@ it('全量任务要求范围，确认来源配置并按原键重试', async () =
     scope: { year_from: 2020 },
   })
   expect(writes[0]?.key).toBeTruthy()
-  expect(writes[1]).toEqual(writes[0])
+  expect(writes).toHaveLength(1)
 })
 it('来源配置变化后阻止创建', async () => {
   const writes = setup('queued', 'changed')

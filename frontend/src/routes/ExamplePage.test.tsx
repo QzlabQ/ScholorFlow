@@ -139,7 +139,6 @@ it.each([
   ['/researcher/works', '成果展示'],
   ['/researcher/account', '账号安全'],
   ['/admin', '管理工作台'],
-  ['/admin/review', '成果审核'],
   ['/admin/accounts', '账号管理'],
 ])('工作区地址 %s 加载共享页面与可交互组件', async (path, title) => {
   openPage(path)

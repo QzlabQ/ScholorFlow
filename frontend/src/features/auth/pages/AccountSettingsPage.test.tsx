@@ -166,7 +166,9 @@ it('版本冲突保留输入，用户重新提交时使用服务端返回的新�
   openAccountPage(async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), 'https://local.test')
     if (url.pathname === '/api/v1/accounts/me' && init?.method === 'GET')
-      return response(init, { account: profile })
+      return response(init, {
+        account: writes.length ? { ...profile, email: 'updated@example.org', version: 2 } : profile,
+      })
     if (url.pathname === '/api/v1/accounts/me' && init?.method === 'PATCH') {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>
       writes.push(body)
@@ -183,11 +185,16 @@ it('版本冲突保留输入，用户重新提交时使用服务端返回的新�
   fireEvent.change(displayName, { target: { value: '新显示名' } })
   fireEvent.click(screen.getByRole('button', { name: '保存资料' }))
   await screen.findByRole('alert')
+  expect(screen.getByRole('textbox', { name: '邮箱' })).toHaveProperty(
+    'value',
+    'updated@example.org',
+  )
   expect(displayName).toHaveProperty('value', '新显示名')
 
   fireEvent.click(screen.getByRole('button', { name: '保存资料' }))
   await waitFor(() => expect(writes).toHaveLength(2))
   expect(writes.map((body) => body.expected_version)).toEqual([1, 2])
+  expect(writes[1]).not.toHaveProperty('email')
   expect(writes[1]?.display_name).toBe('新显示名')
 })
 
@@ -220,4 +227,26 @@ it('改密遇到版本冲突时保留输入，手动重试使用最新版本', a
   fireEvent.click(submit)
   await screen.findByRole('heading', { name: '登录 ScholarFlow' })
   expect(versions).toEqual([1, 2])
+})
+
+it('改密结果丢失时说明可能已生效，不自动重发', async () => {
+  const mock = createMockFetch('success')
+  let sends = 0
+  openAccountPage(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'https://local.test')
+    if (url.pathname === '/api/v1/accounts/me') return response(init, { account: profile })
+    if (url.pathname.endsWith('/password')) {
+      sends++
+      throw new TypeError()
+    }
+    return mock(input, init)
+  })
+  fireEvent.change(await screen.findByLabelText('原密码'), {
+    target: { value: 'old-password-123' },
+  })
+  for (const label of ['新密码', '再次输入新密码'])
+    fireEvent.change(screen.getByLabelText(label), { target: { value: 'new-password-123' } })
+  fireEvent.click(screen.getByRole('button', { name: '更改密码并退出设备' }))
+  await screen.findByText(/密码可能已修改/)
+  expect(sends).toBe(1)
 })

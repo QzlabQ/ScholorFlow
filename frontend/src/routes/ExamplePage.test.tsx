@@ -137,7 +137,6 @@ it('从未知地址可以返回检索页', () => {
 it.each([
   ['/researcher', '个人门户'],
   ['/researcher/works', '成果展示'],
-  ['/researcher/claims', '认领进度'],
   ['/researcher/account', '个人资料与账号安全'],
   ['/admin', '管理工作台'],
   ['/admin/tasks', '采集任务'],

@@ -39,6 +39,7 @@ export function AccountSettingsPage() {
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [saving, setSaving] = useState(false)
   const [profileError, setProfileError] = useState('')
+  const [conflict, setConflict] = useState<'review' | 'unavailable'>()
   const [profileStatus, setProfileStatus] = useState('')
   const profileRequest = useRef<
     { signature: string; send: ReturnType<typeof profileAttempt> } | undefined
@@ -90,9 +91,33 @@ export function AccountSettingsPage() {
     return () => window.clearInterval(timer)
   }, [retryUntil])
 
+  async function refreshProfile(previous: AccountProfile) {
+    setSaving(true)
+    try {
+      const {
+        data: { account: latest },
+      } = await api.get('/accounts/me')
+      if (latest.account_id !== previous.account_id) throw new Error('账号已变化')
+      if (displayName === previous.display_name) setDisplayName(latest.display_name)
+      if (email === (previous.email ?? '')) setEmail(latest.email ?? '')
+      if (institutionName === (previous.institution_name ?? ''))
+        setInstitutionName(latest.institution_name ?? '')
+      setProfile(latest)
+      setExpectedVersion(latest.version)
+      setConflict('review')
+      setProfileError('资料已变化，已保留本次输入。请核对最新资料后再次保存。')
+    } catch (error) {
+      setConflict('unavailable')
+      setProfileError(requestError(error, '无法核对最新资料，已保留输入，请重新读取。'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!profile) return
+    if (conflict === 'unavailable') return
     const body: EditProfile = { expected_version: expectedVersion }
     if (displayName !== profile.display_name) body.display_name = displayName.trim() || null
     if (email !== (profile.email ?? '')) body.email = email.trim() || null
@@ -119,14 +144,12 @@ export function AccountSettingsPage() {
       setDisplayName(data.account.display_name)
       setEmail(data.account.email ?? '')
       setInstitutionName(data.account.institution_name ?? '')
+      setConflict(undefined)
       setProfileStatus('个人资料已保存。')
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
-        if (error.currentVersion) {
-          setExpectedVersion(error.currentVersion)
-          setProfile({ ...profile, version: error.currentVersion })
-        }
-        setProfileError(`${error.message} 已保留本次输入，核对后可以重新提交。`)
+        profileRequest.current = undefined
+        await refreshProfile(profile)
       } else {
         if (!(error instanceof ApiError) || error.code !== 'NETWORK_ERROR')
           profileRequest.current = undefined
@@ -174,6 +197,10 @@ export function AccountSettingsPage() {
       if (error instanceof ApiError && error.status === 409 && error.currentVersion) {
         setProfile({ ...profile, version: error.currentVersion })
         setPasswordError(`${error.message} 已保留输入，请核对后重新提交。`)
+        return
+      }
+      if (error instanceof ApiError && (error.status === 0 || error.status >= 500)) {
+        setPasswordError('未收到确认，密码可能已修改。请先尝试用新密码登录，确认未生效后再重试。')
         return
       }
       if (error instanceof ApiError && error.status === 401) {
@@ -263,7 +290,25 @@ export function AccountSettingsPage() {
               hint="留空后保存会清除自述单位。"
             />
             <div className="flex flex-wrap items-center gap-3">
-              <Button type="submit" loading={saving} disabled={saving || passwordBusy}>
+              {conflict === 'review' && (
+                <p className="w-full break-words text-sm text-muted">
+                  最新资料（版本 {expectedVersion}） · 显示名 {profile.display_name} · 邮箱{' '}
+                  {profile.email ?? '未填写'} · 单位 {profile.institution_name ?? '未填写'}
+                </p>
+              )}
+              {conflict === 'unavailable' && (
+                <Button
+                  disabled={saving || passwordBusy}
+                  onClick={() => void refreshProfile(profile)}
+                >
+                  重新读取资料
+                </Button>
+              )}
+              <Button
+                type="submit"
+                loading={saving}
+                disabled={saving || passwordBusy || conflict === 'unavailable'}
+              >
                 保存资料
               </Button>
               {profileStatus && (

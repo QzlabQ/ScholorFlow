@@ -23,6 +23,7 @@ const ScholarPortalPage = lazy(() =>
   })),
 )
 
+const TasksPage = lazy(() => import('@/features/collection/TasksPage'))
 const SourcesPage = lazy(() => import('@/features/collection/SourcesPage'))
 const MatchReviewPage = lazy(() => import('@/features/admin/matching'))
 
@@ -51,6 +52,15 @@ function Workspace({ page }: { page?: WorkspacePage }) {
   if (!page) {
     const staff = account.roles.some((role) => role !== 'researcher')
     return <Navigate replace to={staff ? '/admin' : '/researcher'} />
+  }
+  if (page.to === '/admin/tasks' && canVisit(page, account)) {
+    return (
+      <AdminLayout title={page.title}>
+        <Suspense fallback={<LoadingState label="正在加载任务" />}>
+          <TasksPage api={api} verify={verify} admin={account.roles.includes('admin')} />
+        </Suspense>
+      </AdminLayout>
+    )
   }
   const allowed = canVisit(page, account)
   if (allowed && (page.to === '/admin/notifications' || page.to === '/researcher/messages'))

@@ -4,6 +4,7 @@ import { createAppClient } from '@/app/api'
 import { ErrorState, LoadingState } from '@/components/ui'
 import { AuthPage, SessionProvider, useSession } from '@/features/auth'
 import { PublicLayout } from '@/layouts/PublicLayout'
+import { AdminLayout } from '@/layouts/WorkspaceLayout'
 import { ApiPreview } from './ApiPreview'
 import { PublicDetailPage } from './PublicDetailPage'
 import { PublicSearchPage } from './PublicSearchPage'
@@ -20,6 +21,8 @@ const ScholarPortalPage = lazy(() =>
   })),
 )
 
+const SourcesPage = lazy(() => import('@/features/collection/SourcesPage'))
+
 function Portal() {
   const session = useSession()
   return (
@@ -31,7 +34,7 @@ function Portal() {
 
 function Workspace({ page }: { page?: WorkspacePage }) {
   const location = useLocation()
-  const { loading, error, retry, account } = useSession()
+  const { loading, error, retry, account, api, verify } = useSession()
   if (loading) return <LoadingState label="正在确认登录状态" />
   if (error)
     return (
@@ -46,7 +49,23 @@ function Workspace({ page }: { page?: WorkspacePage }) {
     const staff = account.roles.some((role) => role !== 'researcher')
     return <Navigate replace to={staff ? '/admin' : '/researcher'} />
   }
-  if (!canVisit(page, account)) {
+  const allowed = canVisit(page, account)
+  if (allowed && page.to === '/admin/sources') {
+    return (
+      <AdminLayout title={page.title}>
+        <Suspense fallback={<LoadingState label="正在加载来源与导入" />}>
+          <SourcesPage api={api} verify={verify} admin={account.roles.includes('admin')} />
+        </Suspense>
+      </AdminLayout>
+    )
+  }
+  if (allowed && page.to === '/admin/corrections')
+    return (
+      <Suspense fallback={<LoadingState label="正在加载纠错办理" />}>
+        <ReviewRoute />
+      </Suspense>
+    )
+  if (!allowed) {
     return (
       <PublicLayout>
         <main className="shell py-16">
@@ -58,12 +77,6 @@ function Workspace({ page }: { page?: WorkspacePage }) {
       </PublicLayout>
     )
   }
-  if (page.to === '/admin/corrections')
-    return (
-      <Suspense fallback={<LoadingState label="正在加载纠错办理" />}>
-        <ReviewRoute />
-      </Suspense>
-    )
   return <WorkspacePreview key={page.to} page={page} />
 }
 

@@ -38,6 +38,11 @@ async function mockSession(page: Page, register: boolean) {
         json: { ...meta, code: 'UNAUTHENTICATED', message: '请登录' },
       })
     }
+    if (method === 'GET' && path === '/api/v1/claims')
+      return route.fulfill({
+        headers,
+        json: { ...meta, items: [], page: 1, page_size: 20, total: 0, has_next: false },
+      })
     writes.push(method + ' ' + path)
     expect(request.headers()['x-csrf-token'] === csrf).toBe(true)
     if (method === 'POST') {
@@ -85,6 +90,8 @@ for (const register of [true, false]) {
       await page.getByRole('link', { name: '登录', exact: true }).click()
       await expect(page.getByRole('form', { name: '登录' })).toBeVisible()
       await page.getByRole('link', { name: '注册', exact: true }).click()
+    } else {
+      await page.getByRole('link', { name: '前往登录' }).click()
     }
     // 两页都有登录名和密码。只填写当前操作对应的表单。
     const form = page.getByRole('form', { name: action, exact: true })

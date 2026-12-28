@@ -19,7 +19,7 @@ export function AppRoutes() {
     <Routes>
       <Route path="/" element={<PublicSearchPage />} />
       <Route path="/achievements/:id" element={<PublicDetailPage kind="achievement" />} />
-      <Route path="/scholars/:id" element={<PublicDetailPage kind="scholar" />} />
+      <Route path="/scholar-records/:id" element={<PublicDetailPage kind="scholar" />} />
       <Route path="/institutions/:id" element={<PublicDetailPage kind="institution" />} />
       <Route
         path="/scholars/:portalId"

@@ -2,7 +2,8 @@ import { lazy, Suspense } from 'react'
 import { Link, Route, Routes } from 'react-router'
 import { LoadingState } from '@/components/ui'
 import { ApiPreview } from './ApiPreview'
-import { ExamplePage } from './ExamplePage'
+import { PublicDetailPage } from './PublicDetailPage'
+import { PublicSearchPage } from './PublicSearchPage'
 import { workspacePages } from './workspacePages'
 import { WorkspacePreview } from './WorkspacePreview'
 
@@ -11,7 +12,10 @@ const CorrectionsRoute = lazy(() => import('./CorrectionsRoute'))
 export function AppRoutes() {
   return (
     <Routes>
-      <Route path="/" element={<ExamplePage />} />
+      <Route path="/" element={<PublicSearchPage />} />
+      <Route path="/achievements/:id" element={<PublicDetailPage kind="achievement" />} />
+      <Route path="/scholars/:id" element={<PublicDetailPage kind="scholar" />} />
+      <Route path="/institutions/:id" element={<PublicDetailPage kind="institution" />} />
       <Route
         path="/corrections"
         element={

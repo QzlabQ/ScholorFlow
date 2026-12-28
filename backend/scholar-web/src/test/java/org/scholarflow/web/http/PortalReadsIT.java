@@ -161,7 +161,7 @@ class PortalReadsIT {
                 .update();
         var sanitized = read(get(path), null, 200);
         assertThat(sanitized.path("scholar").path("name").asString()).isEqualTo("已隐藏");
-        assertThat(sanitized.path("scholar").path("research_area").asString()).isEqualTo("已隐藏");
+        assertThat(sanitized.at("/scholar/research_area").isMissingNode()).isTrue();
         assertThat(sanitized.path("scholar").path("sources").size()).isOne();
         read(get(path + "/settings"), null, 401);
         read(get(path + "/settings"), other, 403);
@@ -364,6 +364,11 @@ class PortalReadsIT {
             worker.sql("INSERT INTO achievement_source(achievement_id,record_id) VALUES (?,?)")
                     .params(project, sourceRecord)
                     .update();
+            worker.sql(
+                            "INSERT INTO contribution(achievement_id,raw_name,position_no,scholar_id,confirmed) "
+                                    + "SELECT ?,s.name,1,s.id,true FROM scholar s WHERE s.id=?")
+                    .params(project, ids[0])
+                    .update();
             connection.commit();
         }
         web.sql(
@@ -417,6 +422,11 @@ class PortalReadsIT {
                         .update();
                 worker.sql("INSERT INTO achievement_source(achievement_id,record_id) VALUES (?,?)")
                         .params(work, sourceRecords[i])
+                        .update();
+                worker.sql(
+                                "INSERT INTO contribution(achievement_id,raw_name,position_no,scholar_id,confirmed) "
+                                        + "SELECT ?,s.name,1,s.id,true FROM scholar s WHERE s.id=?")
+                        .params(work, ids[0])
                         .update();
                 works[i] = work;
             }

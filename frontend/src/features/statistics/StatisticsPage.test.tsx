@@ -187,6 +187,17 @@ it('T-27 合著论文形成一条关系，按学者、年份和最低次数筛�
   expect(await screen.findByText(/当前范围没有符合条件的合作关系/)).toBeTruthy()
 })
 
+it('清空后重新输入原筛选值仍显示合作关系明细', async () => {
+  open()
+  expect(await screen.findByRole('table', { name: '合作关系明细' })).toBeTruthy()
+  change('最低合作次数', '')
+  change('最低合作次数', '1')
+  change('节点上限', '')
+  change('节点上限', '100')
+  expect(await screen.findByRole('table', { name: '合作关系明细' })).toBeTruthy()
+  expect(screen.queryByText('正在获取合作关系…')).toBeNull()
+})
+
 it('合作关系请求失败时显示请求编号，重试后恢复', async () => {
   const base = createMockFetch('success')
   let unavailable = true

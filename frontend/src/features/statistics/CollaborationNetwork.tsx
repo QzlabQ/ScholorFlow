@@ -184,8 +184,11 @@ export function CollaborationNetwork({
             value={minimum}
             className="h-10 w-28 rounded-(--radius-sm) border border-line px-3"
             onChange={(event) => {
-              setResult(undefined)
-              setMinimum(Math.max(1, Number(event.target.value) || 1))
+              const next = Math.max(1, Number(event.target.value) || 1)
+              if (next !== minimum) {
+                setResult(undefined)
+                setMinimum(next)
+              }
             }}
           />
         </label>
@@ -199,8 +202,11 @@ export function CollaborationNetwork({
             value={limit}
             className="h-10 w-28 rounded-(--radius-sm) border border-line px-3"
             onChange={(event) => {
-              setResult(undefined)
-              setLimit(Math.max(2, Math.min(100, Number(event.target.value) || 2)))
+              const next = Math.max(2, Math.min(100, Number(event.target.value) || 2))
+              if (next !== limit) {
+                setResult(undefined)
+                setLimit(next)
+              }
             }}
           />
         </label>

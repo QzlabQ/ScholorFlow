@@ -1,7 +1,7 @@
 import { defineConfig, devices } from '@playwright/test'
 
 const runId = process.env.SF_E2E_RUN_ID ?? 'manual'
-const port = Number(process.env.PLAYWRIGHT_PORT ?? '5183')
+const port = Number(process.env.PLAYWRIGHT_PORT ?? '5700')
 const secure = process.env.PLAYWRIGHT_HTTPS === '1'
 const host = secure ? 'localhost' : '127.0.0.1'
 const origin = `${secure ? 'https' : 'http'}://${host}:${port}`

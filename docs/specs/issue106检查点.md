@@ -30,5 +30,6 @@
 - 本机 `actionlint` 检查三个工作流通过；设计一致性检查、111 项 Python 脚本测试和前端 285 项测试及构建通过。npm 依赖检查原报出 `brace-expansion` 高风险版本，锁定文件已更新为 2.1.8，复查为 0 项风险。
 - Chromium 常规 7 项通过、固定统计样本 1 项通过；Firefox 常规 7 项通过。WebKit 常规测试有 4 项失败：模拟登录的安全 Cookie 未维持，以及两处对话框关闭后焦点未回到按钮。移动尺寸有 3 项失败：登录与认领页面的按钮被其他元素遮挡。两组均保留失败结果，定期回归会如实失败，待后续修复后复验。统计样本在常规模式按条件跳过。
 - 本机只有 Java 25，且缺少 PostgreSQL 16 命令行工具，故未执行完整后端与数据库回归。Docker Desktop 引擎恢复后，隔离 Elasticsearch 检索测试 6 项通过。GitHub Actions 的手动触发和每日定时触发须在工作流合入 `main` 后验证；在分支上尝试手动触发返回“工作流尚未位于默认分支”。
+- Docker Desktop 占用了本机原默认端口 5183 所在的保留范围，浏览器测试入口已改用 5700 作为默认端口，仍可通过 `PLAYWRIGHT_PORT` 覆盖。
 - 首次手动触发安全工作流时，OWASP Maven 扫描因运行器没有 NVD API Key 而停止。已改用无需该凭据的 OSV Scanner，并保留下载文件的 SHA-256 校验。直接解析 Maven POM 时本仓库模块无法从公共仓库解析，因此改为先生成聚合 SBOM。
 - [第二次手动运行](https://github.com/QzlabQ/ScholorFlow/actions/runs/52403792108)成功生成并读取聚合清单，识别 81 个 Maven 依赖和 315 个 npm 依赖；扫描报告列出 `bcprov-jdk18on` 1.83 的 6 项通告以及 `tomcat-embed-core` 11.0.27 的 1 项通告，因此依赖检查按预期失败。报告已作为运行产物保留；依赖升级需单独验证受影响模块。

@@ -37,6 +37,13 @@ export const workspacePages = [
     status: '服务正常',
   },
   {
+    to: '/admin/sources',
+    kind: 'admin',
+    title: '来源与导入',
+    description: '核对来源许可和配置，上传获准使用的文件。',
+    status: '查看来源',
+  },
+  {
     to: '/admin/tasks',
     kind: 'admin',
     title: '采集任务',
@@ -65,7 +72,7 @@ export function canVisit(page: WorkspacePage, { roles }: Account) {
   if (page.to === '/researcher/account') return true
   if (page.kind === 'researcher') return roles.includes('researcher')
   if (roles.includes('admin')) return true
-  if (page.to === '/admin/tasks') return roles.includes('collector')
+  if (page.to === '/admin/tasks' || page.to === '/admin/sources') return roles.includes('collector')
   if (page.to === '/admin/review') return roles.includes('reviewer')
   return page.to === '/admin' && roles.some((role) => role !== 'researcher')
 }

@@ -142,7 +142,6 @@ it.each([
   ['/admin', '管理工作台'],
   ['/admin/tasks', '采集任务'],
   ['/admin/review', '成果审核'],
-  ['/admin/accounts', '账号管理'],
 ])('工作区地址 %s 加载共享页面与可交互组件', async (path, title) => {
   openPage(path)
   expect(await screen.findByRole('heading', { name: title })).toBeTruthy()
@@ -169,7 +168,7 @@ it('从首页进入工作区，切换功能时清空筛选和页码', async () =
   fireEvent.click(screen.getByRole('button', { name: '应用筛选' }))
   fireEvent.click(screen.getByRole('button', { name: '下一页' }))
   expect(screen.getByText('SF-2026-004')).toBeTruthy()
-  fireEvent.click(screen.getByRole('link', { name: '账号管理' }))
+  fireEvent.click(screen.getByRole('link', { name: '成果审核' }))
   expect(screen.getByDisplayValue('')).toBeTruthy()
   expect(screen.getByText('SF-2026-001')).toBeTruthy()
   expect(screen.getByText(/第 1 页/)).toBeTruthy()

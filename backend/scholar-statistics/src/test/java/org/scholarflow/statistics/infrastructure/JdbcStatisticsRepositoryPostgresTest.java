@@ -58,6 +58,17 @@ class JdbcStatisticsRepositoryPostgresTest {
         try (Connection connection = dataSource.getConnection();
                 Statement statement = connection.createStatement()) {
             connection.setAutoCommit(false);
+            Path migrations =
+                    Path.of(
+                                    JdbcStatisticsRepositoryPostgresTest.class
+                                            .getProtectionDomain()
+                                            .getCodeSource()
+                                            .getLocation()
+                                            .toURI())
+                            .getParent()
+                            .getParent()
+                            .getParent()
+                            .resolve("db/migration");
             for (String file :
                     List.of(
                             "V001__initial_schema.sql",
@@ -66,7 +77,7 @@ class JdbcStatisticsRepositoryPostgresTest {
                             "V004__api_contract.sql",
                             "V005__accounts.sql",
                             "V006__cache_epoch.sql")) {
-                statement.execute(Files.readString(Path.of("../db/migration", file)));
+                statement.execute(Files.readString(migrations.resolve(file)));
                 connection.commit();
             }
         }
@@ -235,6 +246,37 @@ class JdbcStatisticsRepositoryPostgresTest {
                                     .isEqualTo("校".repeat(199) + "…");
                             assertThat(group.count()).isEqualTo(1L);
                         });
+    }
+
+    @Test
+    void publicEpochChangeRecalculatesPreviouslyCachedStatistics() throws Exception {
+        StatisticsQuery query =
+                new StatisticsQuery(
+                        Metric.ACHIEVEMENT_COUNT,
+                        List.of(Dimension.TYPE),
+                        DomainMode.PRIMARY,
+                        null,
+                        null,
+                        Set.of(AchievementType.PROJECT),
+                        Set.of(),
+                        Set.of(),
+                        Set.of());
+
+        StatisticsResult first = service.statistics(query);
+        assertThat(service.statistics(query)).isSameAs(first);
+
+        long previousVersion = first.dataVersion();
+        try (Connection connection = dataSource.getConnection()) {
+            connection.setAutoCommit(false);
+            configureAudit(connection);
+            insertPublicWork(connection, "project", 2025, "版本变化后加入的项目");
+            connection.commit();
+        }
+
+        StatisticsResult refreshed = service.statistics(query);
+
+        assertThat(refreshed.dataVersion()).isGreaterThan(previousVersion);
+        assertThat(refreshed.sampleCount()).isEqualTo(first.sampleCount() + 1);
     }
 
     private static UUID insertDataSource() throws SQLException {

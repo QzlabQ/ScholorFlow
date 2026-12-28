@@ -3,7 +3,7 @@
  * Do not make direct changes to the file.
  */
 
-// 接口定义文件摘要 (SHA-256) 1e3a5853058cdf3344ad5f7dc48261c1fd20a77fef77087b808e27066e500822
+// 接口定义文件摘要 (SHA-256) 0ac97f1569ca0967ed20f21e1f52efc46e265f48b7b857b5842161b456f896e0
 
 export interface paths {
   '/sessions': {
@@ -437,7 +437,7 @@ export interface paths {
     put?: never
     /**
      * 批准或驳回认领
-     * @description 仅能办理他人处于 reviewing 的申请。批准前确认已核验证据。驳回原因去除首尾空白后至少 10 个字符。决定、授权、操作记录、站内事件和投递待办同次提交。
+     * @description 仅能办理他人处于 reviewing 的申请。批准前确认已核验证据。驳回原因去除首尾空白后至少 10 个字符。决定、授权、操作记录和站内事件同次提交；配置外部通知渠道后，投递待办也同次提交。
      */
     post: operations['decideClaim']
     delete?: never
@@ -1216,7 +1216,7 @@ export interface paths {
     get?: never
     /**
      * 修改本人密码
-     * @description 核对原密码和版本，更新后撤销全部会话并清除 Cookie。
+     * @description 新旧密码相同时返回 400。原密码错误返回 401，同一账号在 15 分钟内连续输错 5 次后，后续请求返回 429，Retry-After 表示还需等待的秒数。版本过期返回 409。更新后撤销全部会话并清除 Cookie。
      */
     put: operations['changePassword']
     post?: never
@@ -1600,6 +1600,16 @@ export interface components {
       /** Format: uuid */
       portal_id: string
       scholar: components['schemas']['Scholar']
+      /**
+       * @description ORCID 的公开状态；missing 表示未提供，protected 表示已有资料但不公开。
+       * @enum {string}
+       */
+      orcid_display_status: 'public' | 'missing' | 'protected'
+      /**
+       * @description 研究方向的公开状态；missing 表示未提供，protected 表示已有资料但不公开。
+       * @enum {string}
+       */
+      research_area_display_status: 'public' | 'missing' | 'protected'
       claimed: boolean
       /** @description 当前对象的版本。 */
       version: number
@@ -3958,6 +3968,8 @@ export interface operations {
            *       "claimed": false,
            *       "version": 1,
            *       "visible_count": 1,
+           *       "orcid_display_status": "missing",
+           *       "research_area_display_status": "missing",
            *       "updated_at": "2026-11-15T09:30:00+08:00"
            *     }
            */

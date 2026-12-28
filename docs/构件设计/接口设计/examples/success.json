@@ -253,6 +253,8 @@
         "claimed": false,
         "version": 1,
         "visible_count": 1,
+        "orcid_display_status": "missing",
+        "research_area_display_status": "missing",
         "updated_at": "2026-11-15T09:30:00+08:00"
       }
     }

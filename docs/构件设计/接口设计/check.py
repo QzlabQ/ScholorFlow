@@ -96,6 +96,8 @@ negative.extend([
 cookie=api['components']['securitySchemes']['cookieAuth']
 assert cookie['in']=='cookie' and cookie['name']=='__Host-sf_session'
 for name,case in negative:check(schema(name),case,False)
+check(schema('ReviewClaim'),dict(expected_version=4,decision='rejected',evidence_checked=False,
+                                 reason='  证据不足，需要重新核实  '))
 assert ops['candidates'][2]['x-access']==ops['matchDetail'][2]['x-access']=='审核人或管理员'
 assert all(status in ops['matchDetail'][2]['responses'] for status in ('401','403','404'))
 match_id='00000000-0000-4000-8000-000000000054'

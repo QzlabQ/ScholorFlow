@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.scholarflow.common.api.ApplicationError.Code;
+import org.scholarflow.common.api.ObjectReference;
 
 /** 身份由网站从会话中取得，审核权限在查询时核对。 */
 public interface Claims {
@@ -36,6 +37,25 @@ public interface Claims {
         @Override
         public String toString() {
             return "Draft[redacted]";
+        }
+    }
+
+    record Submission(String statement, Evidence evidence, boolean consent) {
+        @Override
+        public String toString() {
+            return "Submission[redacted]";
+        }
+    }
+
+    record Material(
+            UUID applicationId,
+            int materialVersion,
+            String statement,
+            Evidence evidence,
+            Instant submittedAt) {
+        @Override
+        public String toString() {
+            return "Material[redacted]";
         }
     }
 
@@ -83,6 +103,14 @@ public interface Claims {
         }
     }
 
+    record Attachment(
+            UUID id, UUID applicationId, String mediaType, int sizeBytes, ObjectReference ref) {
+        @Override
+        public String toString() {
+            return "Attachment[redacted]";
+        }
+    }
+
     final class Failure extends RuntimeException {
         private final Code code;
 
@@ -108,4 +136,40 @@ public interface Claims {
     Receipt newClaim(Actor actor, UUID portalId, Draft initial);
 
     Receipt saveDraft(Actor actor, UUID applicationId, long expectedDraftVersion, Draft draft);
+
+    Receipt submitClaim(
+            Actor actor,
+            UUID applicationId,
+            long expectedDraftVersion,
+            UUID requestKey,
+            Submission submission);
+
+    Material getSubmission(Actor actor, UUID applicationId, int materialVersion);
+
+    Receipt withdraw(Actor actor, UUID applicationId, long expectedVersion, UUID requestId);
+
+    /** 审核权限与申请归属在每次请求时核对，版本在同一事务中锁定。 */
+    void authorizeReview(Actor actor, UUID applicationId);
+
+    long lockReviewVersion(Actor actor, UUID applicationId);
+
+    Receipt decideClaim(
+            Actor actor,
+            UUID applicationId,
+            long expectedVersion,
+            State decision,
+            String reason,
+            UUID requestId);
+
+    Attachment addAttachment(
+            Actor actor,
+            UUID applicationId,
+            UUID attachmentId,
+            String mediaType,
+            int sizeBytes,
+            ObjectReference reference);
+
+    long lockAttachmentUpload(Actor actor, UUID applicationId);
+
+    Attachment readableAttachment(Actor actor, UUID applicationId, UUID attachmentId);
 }

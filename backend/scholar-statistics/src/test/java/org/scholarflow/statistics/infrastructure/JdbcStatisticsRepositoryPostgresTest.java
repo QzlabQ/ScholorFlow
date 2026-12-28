@@ -58,6 +58,17 @@ class JdbcStatisticsRepositoryPostgresTest {
         try (Connection connection = dataSource.getConnection();
                 Statement statement = connection.createStatement()) {
             connection.setAutoCommit(false);
+            Path migrations =
+                    Path.of(
+                                    JdbcStatisticsRepositoryPostgresTest.class
+                                            .getProtectionDomain()
+                                            .getCodeSource()
+                                            .getLocation()
+                                            .toURI())
+                            .getParent()
+                            .getParent()
+                            .getParent()
+                            .resolve("db/migration");
             for (String file :
                     List.of(
                             "V001__initial_schema.sql",
@@ -66,7 +77,7 @@ class JdbcStatisticsRepositoryPostgresTest {
                             "V004__api_contract.sql",
                             "V005__accounts.sql",
                             "V006__cache_epoch.sql")) {
-                statement.execute(Files.readString(Path.of("../db/migration", file)));
+                statement.execute(Files.readString(migrations.resolve(file)));
                 connection.commit();
             }
         }

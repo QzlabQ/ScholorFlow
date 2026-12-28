@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { expect, test, type Page } from '@playwright/test'
 import type { components } from '../../src/api/generated/schema'
+import { mockPublicSearch } from './publicSearch'
 
 const account = {
   account_id: crypto.randomUUID(),
@@ -72,10 +73,15 @@ for (const register of [true, false]) {
   const logout = register ? '退出当前设备' : '退出所有设备'
   test(`${action}后返回原地址，刷新恢复身份并${logout}`, async ({ page, baseURL }) => {
     const { writes, password, secrets } = await mockSession(page, register)
-    const path = register ? '/?kind=论文&q=图谱#results' : '/researcher/claims?tab=open#progress'
-    const target = new URL(path, baseURL ?? 'http://127.0.0.1:5173').href
-    await page.goto(target)
+    const snapshot = await mockPublicSearch(page)
+    const path = register ? '/?type=paper&q=图谱#results' : '/researcher/claims?tab=open#progress'
+    const destination = new URL(path, baseURL ?? 'http://127.0.0.1:5173')
+    await page.goto(destination.href)
+    if (register) destination.searchParams.set('snapshot_token', snapshot)
+    const target = destination.href
     if (register) {
+      await expect(page).toHaveURL(target)
+      await expect(page.getByRole('article')).toHaveCount(2)
       await page.getByRole('link', { name: '登录', exact: true }).click()
       await expect(page.getByRole('form', { name: '登录' })).toBeVisible()
       await page.getByRole('link', { name: '注册', exact: true }).click()

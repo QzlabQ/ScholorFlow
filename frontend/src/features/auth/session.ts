@@ -8,7 +8,7 @@ export type Account = Session['account']
 export type Mode = 'login' | 'register'
 export type ClientFactory = (options: ClientOptions) => ReturnType<typeof createApiClient>
 
-type Identity = { session: Session | null; expired: boolean }
+type Identity = { session: Session | null; expired: boolean; generation: number }
 const key = ['session'] as const
 
 function unauthenticated(error: unknown) {
@@ -16,7 +16,7 @@ function unauthenticated(error: unknown) {
 }
 
 // 同一账号重新登录或权限变化后，旧请求、表单与查询结果也不能沿用。
-export function scope(session: Session | null) {
+function scope(session: Session | null) {
   if (!session) return undefined
   const { account_id, roles, managed_portal_id } = session.account
   return [account_id, ...roles, managed_portal_id, session.expires_at].join(':')
@@ -28,13 +28,17 @@ export function createSession(makeClient: ClientFactory) {
   let writing = false
 
   function identity(session: Session | null, expired = false): Identity {
-    if (scope(current()?.session ?? null) !== scope(session)) {
+    // 首次核实前只有公开内容，不重建已可用的检索页。此后访客与账号切换均须重建。
+    const previous = current()
+    let generation = previous?.generation ?? 0
+    if (previous && scope(previous.session) !== scope(session)) {
+      generation++
       cache.removeQueries({
         predicate: (query) => query.queryKey.length !== 1 || query.queryKey[0] !== key[0],
       })
       cache.getMutationCache().clear()
     }
-    return { session, expired }
+    return { session, expired, generation }
   }
 
   function commit(session: Session | null, expired = false) {

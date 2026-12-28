@@ -163,6 +163,28 @@ it('注册前获取防伪值失败时不误报注册已提交', async () => {
   expect(transport).toHaveBeenCalledTimes(1)
 })
 
+it('已确认的访客登录、同账号重登及门户授权变化都要清除旧页面', async () => {
+  const member = createMockFetch('success')
+  const { refresh, transport } = setup(member)
+  transport.mockImplementationOnce(createMockFetch('expired'))
+  expect((await refresh()).generation).toBe(0)
+  expect((await refresh()).generation).toBe(1)
+  expect((await refresh()).generation).toBe(1)
+  const expires_at = new Date(Date.now() + 60_000).toISOString()
+  transport.mockImplementationOnce(async (url, init) => {
+    const response = await member(url, init)
+    return Response.json({ ...(await response.json()), expires_at }, { headers: response.headers })
+  })
+  expect((await refresh()).generation).toBe(2)
+  transport.mockImplementationOnce(async (url, init) => {
+    const response = await member(url, init)
+    const body = await response.json()
+    body.account.managed_portal_id = crypto.randomUUID()
+    return Response.json({ ...body, expires_at }, { headers: response.headers })
+  })
+  expect((await refresh()).generation).toBe(3)
+})
+
 it('重新核实同一会话保留查询，切换账号清除回执、草稿并拒绝旧提交', async () => {
   const mock = createMockFetch('success')
   let switched = false
@@ -233,7 +255,7 @@ it('受保护请求返回 401 时清除当前会话及私人查询', async () =>
   await refresh()
   cache.setQueryData(['draft'], 1)
   await expect(api.get('/accounts/me')).rejects.toMatchObject({ status: 401 })
-  expect(read()).toEqual({ session: null, expired: true })
+  expect(read()).toEqual({ session: null, expired: true, generation: 1 })
   expect(cache.getQueryData(['draft'])).toBeUndefined()
 })
 
@@ -258,6 +280,6 @@ it('退出失败保留原身份，重试成功清除缓存', async () => {
   expect(read()).toEqual(initial)
   fail = false
   await logout(false)
-  expect(read()).toEqual({ session: null, expired: false })
+  expect(read()).toEqual({ session: null, expired: false, generation: 1 })
   expect(cache.getQueryData(['draft'])).toBeUndefined()
 })

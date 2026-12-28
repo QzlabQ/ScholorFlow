@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { components } from '../../src/api/generated/schema'
+import { mockPublicSearch } from './publicSearch'
 
 test.use({ viewport: { width: 1080, height: 720 } })
 
@@ -21,7 +22,8 @@ test.beforeEach(async ({ page }) => {
 })
 
 test('检索首页可以进入工作区，切换栏目不继承筛选和页码', async ({ page, baseURL }) => {
-  await page.goto(new URL('/?kind=论文', baseURL ?? 'http://127.0.0.1:5173').href)
+  await mockPublicSearch(page)
+  await page.goto(new URL('/?type=paper', baseURL ?? 'http://127.0.0.1:5173').href)
   await expect(page.getByRole('article')).toHaveCount(2)
   await page.getByRole('link', { name: '工作区', exact: true }).click()
   await page.getByRole('link', { name: '采集任务' }).click()

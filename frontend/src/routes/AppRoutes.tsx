@@ -5,11 +5,26 @@ import { ErrorState, LoadingState } from '@/components/ui'
 import { AuthPage, SessionProvider, useSession } from '@/features/auth'
 import { PublicLayout } from '@/layouts/PublicLayout'
 import { ApiPreview } from './ApiPreview'
-import { ExamplePage } from './ExamplePage'
+import { PublicDetailPage } from './PublicDetailPage'
+import { PublicSearchPage } from './PublicSearchPage'
 import { canVisit, workspacePages, type WorkspacePage } from './workspacePages'
 import { WorkspacePreview } from './WorkspacePreview'
 
 const CorrectionsRoute = lazy(() => import('./CorrectionsRoute'))
+const ScholarPortalPage = lazy(() =>
+  import('@/features/scholar/ScholarPortalPage').then((module) => ({
+    default: module.ScholarPortalPage,
+  })),
+)
+
+function Portal() {
+  const session = useSession()
+  return (
+    <Suspense fallback={<LoadingState label="正在加载学者门户" />}>
+      <ScholarPortalPage session={session} />
+    </Suspense>
+  )
+}
 
 function Workspace({ page }: { page?: WorkspacePage }) {
   const location = useLocation()
@@ -53,7 +68,11 @@ export function AppRoutes() {
           </SessionProvider>
         }
       >
-        <Route path="/" element={<ExamplePage />} />
+        <Route path="/" element={<PublicSearchPage />} />
+        <Route path="/achievements/:id" element={<PublicDetailPage kind="achievement" />} />
+        <Route path="/scholar-records/:id" element={<PublicDetailPage kind="scholar" />} />
+        <Route path="/institutions/:id" element={<PublicDetailPage kind="institution" />} />
+        <Route path="/scholars/:portalId" element={<Portal />} />
         <Route
           path="/corrections"
           element={

@@ -2,7 +2,7 @@ import { QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { Activity, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { ApiError } from '@/api/client'
 import { LoadingState } from '@/components/ui'
-import { createSession, scope, type ClientFactory } from './session'
+import { createSession, type ClientFactory } from './session'
 import { SessionContext } from './useSession'
 
 export function SessionProvider({
@@ -64,7 +64,7 @@ export function SessionProvider({
   }
   return (
     <QueryClientProvider client={auth.cache}>
-      <SessionContext.Provider key={scope(session) ?? 'guest'} value={value}>
+      <SessionContext.Provider key={result.data?.generation ?? 0} value={value}>
         {verifying && <LoadingState label="正在核实登录状态" />}
         {/* 暂停旧页面的交互，同一会话恢复后保留未提交的输入。 */}
         <Activity mode={verifying ? 'hidden' : 'visible'}>{children}</Activity>

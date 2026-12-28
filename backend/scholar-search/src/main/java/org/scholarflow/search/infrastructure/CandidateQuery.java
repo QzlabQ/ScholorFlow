@@ -32,6 +32,10 @@ final class CandidateQuery {
                 };
     }
 
+    String identifier() {
+        return identifier;
+    }
+
     String indices() {
         return request.entityType().alias() + (joinWorks ? "," + ACHIEVEMENT.alias() : "");
     }

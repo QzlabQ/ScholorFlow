@@ -89,6 +89,27 @@ it('访客可以检索，进入工作区后提示登录', async () => {
   expect(await screen.findByRole('button', { name: '登录' })).toBeTruthy()
 })
 
+it('首次恢复账号不重建已经可用的公开检索页，保留输入且不重复检索', async () => {
+  const mock = createMockFetch('success')
+  let resume!: () => void
+  const ready = new Promise<void>((resolve) => {
+    resume = resolve
+  })
+  const transport = vi.fn<typeof fetch>(async (url, init) => {
+    if (url === '/api/v1/sessions/current') await ready
+    return mock(url, init)
+  })
+  open('/', transport)
+  await screen.findByRole('link', { name: '开放学术数据的组织与共享' })
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '未提交的检索词' } })
+  resume()
+  await screen.findByRole('button', { name: 'researcher01' })
+  expect(screen.getByDisplayValue('未提交的检索词')).toBeTruthy()
+  expect(
+    transport.mock.calls.filter(([url]) => String(url).startsWith('/api/v1/search?')),
+  ).toHaveLength(1)
+})
+
 it('科研人员不能通过直接访问管理地址查看账号列表', async () => {
   open('/admin/accounts', createMockFetch('success'))
   expect(await screen.findByText('当前账号无权访问此页面')).toBeTruthy()

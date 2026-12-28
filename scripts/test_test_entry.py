@@ -63,6 +63,36 @@ class TestEntryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Docker"):
                 test_entry._integration_guard()
 
+    def test_docker_guard_rejects_connection_overrides(self):
+        with (patch.object(test_entry.shutil, "which", return_value="docker"),
+              patch.dict(test_entry.os.environ, {"DOCKER_HOST": "tcp://remote.example:2375"}),
+              patch.object(test_entry, "check_docker", side_effect=ValueError("远程 Docker")) as guard):
+            with self.assertRaisesRegex(ValueError, "远程 Docker"):
+                test_entry._integration_guard()
+            self.assertEqual(guard.call_args.args[0]["DOCKER_HOST"], "tcp://remote.example:2375")
+
+    def test_guard_failure_writes_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            step = ("migration", ["python", "scripts/check_migrations.py"], Path(directory))
+            with (patch.object(test_entry, "REPORTS", Path(directory)),
+                  patch.object(test_entry, "steps", return_value=[step]),
+                  patch.object(test_entry, "_safe_environment", return_value={}),
+                  patch.object(test_entry, "_integration_guard", side_effect=ValueError("本机 Docker 不可用")),
+                  patch.object(test_entry.subprocess, "run") as run):
+                run.return_value = type("Git", (), {"returncode": 0, "stdout": "abc\n"})()
+                self.assertEqual(test_entry.run("test", "integration"), 1)
+            report = json.loads(next(Path(directory).glob("*.json")).read_text(encoding="utf-8"))
+            self.assertEqual(report["steps"][0]["reason"], "本机 Docker 不可用")
+            self.assertEqual(run.call_count, 1)
+
+    def test_jdk_guard_checks_runtime_and_compiler(self):
+        good = type("Result", (), {"returncode": 0, "stdout": "", "stderr": "openjdk version 21.0.8"})()
+        bad = type("Result", (), {"returncode": 0, "stdout": "", "stderr": "javac 25"})()
+        with patch.object(test_entry.subprocess, "run", side_effect=[good, bad]) as run:
+            with self.assertRaisesRegex(RuntimeError, "javac"):
+                test_entry._jdk_guard()
+            self.assertEqual([call.args[0][0] for call in run.call_args_list], ["java", "javac"])
+
 
 if __name__ == "__main__":
     unittest.main()

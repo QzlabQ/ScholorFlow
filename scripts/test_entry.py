@@ -95,16 +95,17 @@ def steps(command: str, kind: str | None = None) -> list[tuple[str, list[str], P
 def _integration_guard() -> None:
     if not shutil.which("docker"):
         raise RuntimeError("缺少本机 Docker，集成测试尚未启动")
-    check_docker({})
+    check_docker(os.environ)
     for name in ("initdb", "pg_ctl", "psql", "pg_dump"):
         if not shutil.which(name):
             raise RuntimeError(f"缺少 PostgreSQL 16 工具 {name}，集成测试尚未启动")
 
 
 def _jdk_guard() -> None:
-    result = subprocess.run(["javac", "-version"], capture_output=True, text=True, check=False)
-    if result.returncode or not re.search(r"\b21(?:\.|\s|$)", result.stdout + result.stderr):
-        raise RuntimeError("后端检查需要 JDK 21；当前 javac 版本不符")
+    for tool in ("java", "javac"):
+        result = subprocess.run([tool, "-version"], capture_output=True, text=True, check=False)
+        if result.returncode or not re.search(r"\b21(?:\.|\s|$)", result.stdout + result.stderr):
+            raise RuntimeError(f"后端检查需要 JDK 21；当前 {tool} 版本不符")
 
 
 def _failure_summary(output: str) -> list[str]:
@@ -162,7 +163,7 @@ def run(command: str, kind: str | None = None) -> int:
                 entry["reproduce"] = [str(part) for part in args]
                 entry["cwd"] = str(cwd)
                 failed = True
-        except (OSError, RuntimeError) as error:
+        except (OSError, RuntimeError, ValueError) as error:
             entry = {"name": name, "status": "failed", "exit_code": 1,
                      "reason": str(error), "reproduce": [str(part) for part in args], "cwd": str(cwd)}
             failed = True

@@ -57,7 +57,7 @@ export function PublicLayout({
   authPage?: boolean
 }) {
   const location = useLocation()
-  const links = { '/': '成果检索', '/corrections': '纠错与申诉' }
+  const links = { '/': '成果检索', '/statistics': '成果统计', '/corrections': '纠错与申诉' }
 
   return (
     <>

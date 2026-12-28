@@ -227,15 +227,7 @@ class ScheduledCollectionRunnerTest {
 
         var runner =
                 new ScheduledCollectionRunner(
-                        jdbc,
-                        transport,
-                        commits,
-                        storage,
-                        cleaner,
-                        openAlex,
-                        crossref,
-                        sync,
-                        "",
+                        jdbc, transport, commits, storage, cleaner, openAlex, crossref, sync, "",
                         CLOCK);
         runner.run(lease, () -> true);
 

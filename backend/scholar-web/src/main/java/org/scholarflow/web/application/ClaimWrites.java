@@ -85,6 +85,8 @@ public class ClaimWrites {
                 request,
                 null,
                 fingerprints.json(body),
+                201,
+                "claim_draft",
                 () -> claims.newClaim(call.actor(), portalId, initial));
     }
 
@@ -104,7 +106,51 @@ public class ClaimWrites {
                 request,
                 id,
                 fingerprints.json(body),
+                200,
+                "claim_draft",
                 () -> claims.saveDraft(call.actor(), id, draftVersion, draft));
+    }
+
+    public Receipt submitClaim(
+            Call call, UUID id, long version, long draftVersion, Submission submission) {
+        var request =
+                new Request(
+                        call.context().requestId(),
+                        call.key(),
+                        "submitClaim",
+                        "POST",
+                        "/api/v1/claims/" + id + "/submissions",
+                        version);
+        var body = mapper.createObjectNode().put("expected_draft_version", draftVersion);
+        body.set("submission", mapper.valueToTree(submission));
+        return write(
+                call,
+                request,
+                id,
+                fingerprints.json(body),
+                201,
+                "claim_submission",
+                () -> claims.submitClaim(call.actor(), id, draftVersion, call.key(), submission));
+    }
+
+    public Receipt withdraw(Call call, UUID id, long version) {
+        var request =
+                new Request(
+                        call.context().requestId(),
+                        call.key(),
+                        "withdraw",
+                        "POST",
+                        "/api/v1/claims/" + id + "/withdrawals",
+                        version);
+        var body = mapper.createObjectNode().put("expected_version", version);
+        return write(
+                call,
+                request,
+                id,
+                fingerprints.json(body),
+                200,
+                null,
+                () -> claims.withdraw(call.actor(), id, version, call.context().requestId()));
     }
 
     public UploadReceipt uploadProof(Call call, UUID applicationId, ProofFile file) {
@@ -224,6 +270,8 @@ public class ClaimWrites {
             Request request,
             UUID id,
             RequestFingerprint.Content content,
+            int status,
+            String auditReasonCode,
             Supplier<Receipt> perform) {
         UUID actor = call.actor().accountId();
         var outcome =
@@ -237,16 +285,20 @@ public class ClaimWrites {
                         () -> claims.lockVersion(call.actor(), id),
                         ignored -> {
                             var receipt = perform.get();
-                            audit.record(
-                                    new AuditTrail.Context(
-                                            call.context(), "claim_draft", null, null, null),
-                                    new AuditTrail.Action(
-                                            "claim", receipt.applicationId(), request.operation()));
+                            if (auditReasonCode != null) {
+                                audit.record(
+                                        new AuditTrail.Context(
+                                                call.context(), auditReasonCode, null, null, null),
+                                        new AuditTrail.Action(
+                                                "claim",
+                                                receipt.applicationId(),
+                                                request.operation()));
+                            }
                             String reference =
                                     encryptor.encrypt(
                                             mapper.writeValueAsString(
                                                     new Snapshot(actor, call.key(), receipt)));
-                            return new Result(id == null ? 201 : 200, reference);
+                            return new Result(status, reference);
                         });
         var snapshot =
                 mapper.readValue(encryptor.decrypt(outcome.result().reference()), Snapshot.class);

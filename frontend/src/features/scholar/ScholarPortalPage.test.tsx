@@ -31,10 +31,10 @@ afterEach(() => {
   vi.unstubAllEnvs()
 })
 
-it('访客看到公开分类、两位作者各自门户及申请入口；切换分类请求对应类型', async () => {
-  const guest = createMockFetch('expired')
+function openPortal(privateRequest: (url: string, init?: RequestInit) => Promise<Response>) {
   const requests = vi.fn(async (url: string, init?: RequestInit) => {
-    if (url.endsWith('/sessions/current')) return guest(url, init)
+    if (url.endsWith('/sessions/current') || url.includes('/claims?'))
+      return privateRequest(url, init)
     if (url.endsWith(`/portals/${portalId}`)) {
       await new Promise((resolve) => setTimeout(resolve, 30))
       return reply(init, {
@@ -105,6 +105,11 @@ it('访客看到公开分类、两位作者各自门户及申请入口；切换�
       <AppRoutes />
     </MemoryRouter>,
   )
+  return requests
+}
+
+it('访客看到公开分类、两位作者各自门户及申请入口；切换分类请求对应类型', async () => {
+  const requests = openPortal(createMockFetch('expired'))
   expect(await screen.findByRole('heading', { name: '李青' })).toBeTruthy()
   expect(await screen.findByText('共同论文')).toBeTruthy()
   expect((await screen.findByRole('link', { name: '申请认领' })).getAttribute('href')).toContain(
@@ -117,4 +122,34 @@ it('访客看到公开分类、两位作者各自门户及申请入口；切换�
   await waitFor(() =>
     expect(requests.mock.calls.some(([url]) => String(url).includes('type=paper'))).toBe(true),
   )
+  expect(requests.mock.calls.filter(([url]) => url.endsWith('/sessions/current'))).toHaveLength(1)
+  expect(requests.mock.calls.some(([url]) => url.includes('/claims?'))).toBe(false)
+})
+
+it('T-30 切回访客后门户不保留之前账号的申请入口和申请编号', async () => {
+  const guest = createMockFetch('expired')
+  const member = createMockFetch('success')
+  let signedIn = true
+  const claim = {
+    application_id: crypto.randomUUID(),
+    portal_id: portalId,
+    applicant_id: '00000000-0000-4000-8000-000000000001',
+    scholar_name: '李青',
+    state: 'draft',
+    version: 1,
+    material_version: 1,
+    updated_at: '2026-12-01T00:00:00Z',
+  }
+  const requests = openPortal(async (url, init) => {
+    if (url.endsWith('/sessions/current')) return (signedIn ? member : guest)(url, init)
+    return reply(init, { items: [claim], total: 1, page: 1, page_size: 100, has_next: false })
+  })
+  const progress = await screen.findByRole('link', { name: '查看申请进度' })
+  expect(progress.getAttribute('href')).toContain(claim.application_id)
+  signedIn = false
+  fireEvent.focus(window)
+  expect(await screen.findByRole('link', { name: '申请认领' })).toBeTruthy()
+  expect(screen.queryByRole('link', { name: '查看申请进度' })).toBeNull()
+  expect(document.body.innerHTML).not.toContain(claim.application_id)
+  expect(requests.mock.calls.filter(([url]) => url.includes('/claims?'))).toHaveLength(1)
 })

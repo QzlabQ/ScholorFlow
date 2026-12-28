@@ -3,8 +3,8 @@ import { createPath, Link, Navigate, Outlet, Route, Routes, useLocation } from '
 import { createAppClient } from '@/app/api'
 import { ErrorState, LoadingState } from '@/components/ui'
 import { AuthPage, SessionProvider, useSession } from '@/features/auth'
-import { AdminLayout } from '@/layouts/WorkspaceLayout'
 import { PublicLayout } from '@/layouts/PublicLayout'
+import { AdminLayout } from '@/layouts/WorkspaceLayout'
 import { ApiPreview } from './ApiPreview'
 import { PublicDetailPage } from './PublicDetailPage'
 import { PublicSearchPage } from './PublicSearchPage'
@@ -12,6 +12,8 @@ import { canVisit, workspacePages, type WorkspacePage } from './workspacePages'
 import { WorkspacePreview } from './WorkspacePreview'
 
 const CorrectionsRoute = lazy(() => import('./CorrectionsRoute'))
+const ClaimReviewRoute = lazy(() => import('./ClaimReviewRoute'))
+const MessagesRoute = lazy(() => import('./MessagesRoute'))
 const ClaimsRoute = lazy(() => import('./ClaimsRoute'))
 const AccountsPage = lazy(() =>
   import('@/features/admin').then(({ AccountsPage }) => ({ default: AccountsPage })),
@@ -22,6 +24,8 @@ const ScholarPortalPage = lazy(() =>
     default: module.ScholarPortalPage,
   })),
 )
+
+const SourcesPage = lazy(() => import('@/features/collection/SourcesPage'))
 
 function Portal() {
   const session = useSession()
@@ -49,7 +53,23 @@ function Workspace({ page }: { page?: WorkspacePage }) {
     const staff = account.roles.some((role) => role !== 'researcher')
     return <Navigate replace to={staff ? '/admin' : '/researcher'} />
   }
-  if (!canVisit(page, account)) {
+  const allowed = canVisit(page, account)
+  if (allowed && (page.to === '/admin/notifications' || page.to === '/researcher/messages'))
+    return (
+      <Suspense fallback={<LoadingState label="正在加载消息" />}>
+        <MessagesRoute admin={page.kind === 'admin'} />
+      </Suspense>
+    )
+  if (allowed && page.to === '/admin/sources') {
+    return (
+      <AdminLayout title={page.title}>
+        <Suspense fallback={<LoadingState label="正在加载来源与导入" />}>
+          <SourcesPage api={api} verify={verify} admin={account.roles.includes('admin')} />
+        </Suspense>
+      </AdminLayout>
+    )
+  }
+  if (!allowed) {
     return (
       <PublicLayout>
         <main className="shell py-16">
@@ -61,6 +81,12 @@ function Workspace({ page }: { page?: WorkspacePage }) {
       </PublicLayout>
     )
   }
+  if (page.to === '/admin/claims')
+    return (
+      <Suspense fallback={<LoadingState label="正在加载认领审核" />}>
+        <ClaimReviewRoute />
+      </Suspense>
+    )
   if (page.to === '/admin/accounts')
     return (
       <AdminLayout title={page.title}>

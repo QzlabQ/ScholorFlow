@@ -146,13 +146,14 @@ function fill(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } })
 }
 
-it.each(['researcher', 'reviewer'] as const)(
-  '%s 无管理入口，直接访问也不请求账号资料',
+it.each(['researcher', 'reviewer', 'collector'] as const)(
+  '%s 无账号管理入口，直接访问也不请求账号资料',
   async (role) => {
     const { reads, writes } = open(role)
     await screen.findByText('当前账号无权访问此页面')
     fireEvent.click(screen.getByRole('link', { name: '进入我的工作区' }))
     await screen.findByRole('heading', { name: role === 'researcher' ? '个人门户' : '管理工作台' })
+    if (role === 'collector') expect(screen.getByRole('link', { name: '来源与导入' })).toBeTruthy()
     expect(screen.queryByRole('link', { name: '账号管理' })).toBeNull()
     expect([...reads, ...writes]).toHaveLength(0)
   },

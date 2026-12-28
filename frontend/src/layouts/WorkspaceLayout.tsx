@@ -1,4 +1,5 @@
-import { workspacePages } from '@/routes/workspacePages'
+import { AccountMenu, useSession } from '@/features/auth'
+import { canVisit, workspacePages } from '@/routes/workspacePages'
 import { Link, useLocation, matchPath } from 'react-router'
 import type { ReactNode } from 'react'
 
@@ -10,7 +11,10 @@ type WorkspaceLayoutProps = {
 
 export function WorkspaceLayout({ children, kind, title }: WorkspaceLayoutProps) {
   const { pathname } = useLocation()
-  const items = workspacePages.filter((page) => page.kind === kind)
+  const { account } = useSession()
+  const items = workspacePages.filter(
+    (page) => page.kind === kind && account && canVisit(page, account),
+  )
   const workspaceName = kind === 'admin' ? '管理工作区' : '个人工作区'
 
   return (
@@ -38,9 +42,12 @@ export function WorkspaceLayout({ children, kind, title }: WorkspaceLayoutProps)
       <div className="ml-60 min-h-screen">
         <header className="flex h-[var(--header-h)] items-center justify-between border-b border-line bg-surface px-8">
           <h1 className="text-lg font-bold text-ink">{title}</h1>
-          <Link className="text-sm font-semibold text-primary hover:underline" to="/">
-            返回前台
-          </Link>
+          <div className="flex items-center gap-6">
+            <Link className="text-sm font-semibold text-primary hover:underline" to="/">
+              返回前台
+            </Link>
+            <AccountMenu />
+          </div>
         </header>
         <main className="mx-auto max-w-[1376px] p-6 max-[1220px]:p-4">{children}</main>
       </div>

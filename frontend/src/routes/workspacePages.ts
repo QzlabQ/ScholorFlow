@@ -1,3 +1,5 @@
+import type { Account } from '@/features/auth'
+
 export const workspacePages = [
   {
     to: '/researcher',
@@ -58,3 +60,12 @@ export const workspacePages = [
 ] as const
 
 export type WorkspacePage = (typeof workspacePages)[number]
+
+export function canVisit(page: WorkspacePage, { roles }: Account) {
+  if (page.to === '/researcher/account') return true
+  if (page.kind === 'researcher') return roles.includes('researcher')
+  if (roles.includes('admin')) return true
+  if (page.to === '/admin/tasks') return roles.includes('collector')
+  if (page.to === '/admin/review') return roles.includes('reviewer')
+  return page.to === '/admin' && roles.some((role) => role !== 'researcher')
+}

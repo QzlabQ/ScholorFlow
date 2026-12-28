@@ -187,7 +187,8 @@ export function PublicSearchPage() {
         if (data.snapshot_token && current.get('snapshot_token') !== data.snapshot_token) {
           const next = new URLSearchParams(serialized)
           next.set('snapshot_token', data.snapshot_token)
-          setParams(next, { replace: true })
+          // 更新快照时保留登录返回地址中的页内位置。
+          void navigate({ search: next.toString(), hash: location.hash }, { replace: true })
         }
       })
       .catch((requestError: unknown) => {
@@ -205,7 +206,7 @@ export function PublicSearchPage() {
         })
       })
     return () => controller.abort()
-  }, [api, serialized, retryNumber, requestKey, searchState?.key, setParams])
+  }, [api, serialized, retryNumber, requestKey, searchState?.key, navigate, location.hash])
 
   function update(mutator: (next: URLSearchParams) => void) {
     const next = new URLSearchParams(params)

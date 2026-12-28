@@ -181,6 +181,7 @@ it.each([
     status: 409,
     code: 'CONFLICT',
     message: expect.stringContaining(expected),
+    loginNameTaken: message === '登录名已被使用',
   })
   await expect(result).rejects.not.toHaveProperty('message', expect.stringContaining(message))
   expect(action.send()).toBe(result)

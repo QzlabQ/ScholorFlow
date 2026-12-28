@@ -119,6 +119,8 @@ final class ApiAdvice implements ResponseBodyAdvice<Object> {
                             new ApiFailure(CONFLICT, conflict.getMessage());
                     case org.scholarflow.web.application.CorrectionService.NotFound ignored ->
                             new ApiFailure(NOT_FOUND, "纠错记录不存在或不可见");
+                    case org.scholarflow.processing.api.RevisionValues.Invalid ignored ->
+                            new ApiFailure(INVALID_INPUT, "请核对修订属性、取值及目标类型");
                     case org.scholarflow.processing.api.WorkReviews.Missing ignored ->
                             new ApiFailure(NOT_FOUND, "成果不存在");
                     case org.scholarflow.processing.api.WorkReviews.Conflict ignored ->

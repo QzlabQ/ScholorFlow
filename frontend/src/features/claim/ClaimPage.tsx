@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { Link, useLocation, useSearchParams } from 'react-router'
 import { ApiError } from '@/api/client'
 import type { components } from '@/api/generated/schema'
 import type { createAppClient } from '@/app/api'
@@ -69,6 +69,7 @@ export function ClaimPage({
   account: Account | null
   verify: () => Promise<boolean>
 }) {
+  const location = useLocation()
   const [params, setParams] = useSearchParams()
   const requestedPortal = params.get('portal_id') ?? ''
   const requestedClaim = params.get('application_id') ?? ''
@@ -445,7 +446,11 @@ export function ClaimPage({
       <section className="rounded-lg border bg-white p-8">
         <h1 className="text-2xl font-semibold">认领申请</h1>
         <p className="my-4">请先登录，再选择本人门户并提交证明。</p>
-        <Link className="text-primary underline" to="/login">
+        <Link
+          className="text-primary underline"
+          to="/login"
+          state={{ from: location.pathname + location.search + location.hash }}
+        >
           前往登录
         </Link>
       </section>

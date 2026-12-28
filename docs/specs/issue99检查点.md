@@ -19,4 +19,15 @@
 ## 验证与确认记录
 
 - 2026-12-29：前置 Issue 已关闭，Issue #99 由 CodeAstronauth 领取，看板已移至 In progress。接口边界和首批正反例写入本文件；等待人工确认后再编写联调实现。
+- 2026-12-29：用户确认“通过，按检查点继续实现”，开始隔离环境与真实服务联调。
 - 本机 Docker 引擎可用；当前全局 JDK 为 25，尚无本工作树的 `.env.local`。确认后先准备隔离服务与 JDK 21，再运行真实浏览器、接口和数据库回归。若环境无法满足，保留明确的未执行记录，不用模拟测试替代实测结论。
+
+## 真实服务回归入口
+
+先按[本地测试库准备](../开发约定/本地开发环境与配置管理.md)创建仅用于测试的随机数据库凭据，使用 `docker compose -p scholarflow-issue99 --env-file .local/issue99.env -f deploy/local/compose.test.yaml up -d postgres-test` 启动 PostgreSQL 16。目标容器必须是 `scholarflow-issue99-postgres-test-1`，且数据库名为 `scholarflow_test`；测试会检查 Compose 项目标记，不符合时停止。按同一文档执行数据库迁移及 `backend/db/permissions.sql`，再以 `local` 配置将后端接入该测试库，在本机 `127.0.0.1:8080` 提供接口。使用[本地 HTTPS 证书配置](../开发约定/本地开发环境与配置管理.md#前端-https-联调)启动 `npm run dev:https`，浏览器入口为 `https://localhost:5173`。后端必须按此 HTTPS 反向代理入口识别原始请求，以便验证 CSRF 和同源约束。
+
+在 `frontend/` 目录设置 `SF_REAL_DB_CONTAINER=scholarflow-issue99-postgres-test-1` 与 `SF_REAL_DB_PASSWORD`（隔离库迁移账号的密码），运行 `npm run test:real:claims`。脚本直接使用真实浏览器、HTTPS 同源代理、后端和 PostgreSQL，不启动或替换服务；写入账号前先用随机门户核实后端确实连接上述隔离库。测试以随机编号写入合成数据，仅在隔离库赋予测试审核账号权限。标准 `npm test` 与 `playwright.config.ts` 仍运行模拟页面测试，不能替代这个入口。测试完成后只停止 `scholarflow-issue99` 项目的测试容器；本地凭据与失败截图留在忽略目录，不提交到仓库。
+
+## 实测结果
+
+- 2026-12-29：在 PostgreSQL 16.16、JDK 21 容器构建的 `scholar-web`、本机 HTTPS Vite 和 Chromium 上运行 `npm run test:real:claims`，7 项全部通过。覆盖 E2E-04 正常提交批准、E2E-05 驳回补交、撤回批准并发、两种固定先后次序、双审核人竞争、跨账号与证明越权、重复请求键。门户公开出处和审核角色只在隔离数据库中作为测试夹具创建。批准后的说明在申请页面显示为“审核说明”，避免误称“驳回原因”。`npm run check` 通过，含 285 项前端测试、类型检查和构建；`python scripts/check_design.py` 通过。

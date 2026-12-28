@@ -319,6 +319,7 @@ class WindowsLauncherTests(unittest.TestCase):
                     "-File",
                     str(scripts / "dev.ps1"),
                     "init",
+                    "--config-only",
                 ],
                 check=False,
                 capture_output=True,

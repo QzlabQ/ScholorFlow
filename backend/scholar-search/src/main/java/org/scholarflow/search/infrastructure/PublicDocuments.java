@@ -33,9 +33,38 @@ final class PublicDocuments {
                 .query(
                         (row, n) -> {
                             checkSource(row.getString("source_url"));
-                            return publicText(row.getString("document"));
+                            return publicText(row.getString("document")).toString();
                         })
                 .optional();
+    }
+
+    // 批量复核复用索引的公开投影，查询条件只使用绑定参数。
+    java.util.Map<UUID, ObjectNode> current(IndexKind kind, java.util.Collection<UUID> ids) {
+        var records = new java.util.HashMap<UUID, ObjectNode>();
+        if (ids.isEmpty()) return records;
+        String projection =
+                switch (kind) {
+                    case ACHIEVEMENT -> WORK;
+                    case SCHOLAR -> SCHOLAR + PROFILE_FIELDS;
+                    case INSTITUTION -> INSTITUTION + PROFILE_FIELDS;
+                };
+        var query =
+                jdbc.sql(
+                                "SELECT candidate.id,doc.* FROM unnest(CAST(:ids AS uuid[])) candidate(id) CROSS JOIN LATERAL ("
+                                        + projection.replace(":id", "candidate.id")
+                                        + ") doc")
+                        .param("ids", ids.toArray(UUID[]::new));
+        if (kind != IndexKind.ACHIEVEMENT)
+            query = query.param("entity", kind.name().toLowerCase(java.util.Locale.ROOT));
+        query.query(
+                        (row, n) -> {
+                            checkSource(row.getString("source_url"));
+                            var id = row.getObject("id", UUID.class);
+                            records.put(id, publicText(row.getString("document")));
+                            return id;
+                        })
+                .list();
+        return records;
     }
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -54,14 +83,14 @@ final class PublicDocuments {
     }
 
     // 只处理展示文字，DOI、ORCID 等结构化标识和对象编号保持原值。
-    private static String display(String text, String fallback) {
+    static String display(String text, String fallback) {
         String normalized = Normalizer.normalize(text, Normalizer.Form.NFKC);
         if (!containsContact(normalized)) return text;
         String cleaned = EMAIL.matcher(normalized).replaceAll("").strip();
         return cleaned.isEmpty() || containsContact(cleaned) ? fallback : cleaned;
     }
 
-    private static String publicText(String raw) {
+    private static ObjectNode publicText(String raw) {
         ObjectNode doc = (ObjectNode) JSON.readTree(raw);
         for (String key : List.of("name", "source_name", "title", "title_normalized")) {
             if (doc.has(key)) doc.put(key, display(doc.path(key).asString(), "已隐藏"));
@@ -74,7 +103,7 @@ final class PublicDocuments {
                 safe.add(display(entry.asString(), key.equals("authors") ? "署名已隐藏" : "已隐藏"));
             }
         }
-        return doc.toString();
+        return doc;
     }
 
     // 来源链接只允许公开路径和明确的记录编号。拒绝片段、联系方式和再次编码的内容。
@@ -138,6 +167,11 @@ final class PublicDocuments {
                 UNION SELECT 'patent_publication',publication_no FROM patent_document WHERE patent_id=:id
                 UNION SELECT 'project_approval',approval_no FROM research_project WHERE achievement_id=:id
                 UNION SELECT 'award',award_no FROM award WHERE achievement_id=:id
+            ), checked_codes AS (
+                -- 统一全角字符后检查联系方式。长数字仅按对应专利编号格式放行。
+                SELECT identifier_type,code,
+                    normalize(code,NFKC) !~ '@|[0-9]([^[:alnum:]]*[0-9]){6}' AS contact_free
+                FROM codes
             )
             SELECT jsonb_strip_nulls(jsonb_build_object(
                 'achievement_id',w.id,'type',w.type,'title',w.title,'title_normalized',a.title_normalized,
@@ -145,14 +179,16 @@ final class PublicDocuments {
                 'visibility','public','review_status','reviewed',
                 'source_name',d.source_name,'source_url',r.source_url,'collected_at',r.collected_at,
                 'quality_flags',ARRAY(SELECT flag FROM unnest(a.quality_flags) flag WHERE flag ~ '^[A-Z][A-Z0-9_]{0,63}$'),
-                'identifiers',ARRAY(SELECT code FROM codes
+                'identifiers',ARRAY(SELECT code FROM checked_codes
                     WHERE btrim(code)<>'' AND CASE identifier_type
                         WHEN 'doi' THEN code ~ '^10[.][0-9]{4,9}/[^[:space:]]+$'
                             AND code !~* '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}'
-                        WHEN 'patent_application' THEN code !~* '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}'
-                        WHEN 'patent_publication' THEN code !~* '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}'
-                        WHEN 'project_approval' THEN code !~* '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}'
-                        WHEN 'award' THEN code !~* '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}'
+                        WHEN 'patent_application' THEN
+                            code ~* '^(CN|ZL)?(19|20)[0-9]{10}([.][0-9X])?$' OR contact_free
+                        WHEN 'patent_publication' THEN
+                            code ~* '^(CN)?[1-9][0-9]{8}([A-Z][0-9]?)?$' OR contact_free
+                        WHEN 'project_approval' THEN contact_free
+                        WHEN 'award' THEN contact_free
                         ELSE false
                     END ORDER BY code),
                 'authors',ARRAY(SELECT raw_name FROM authors ORDER BY position_no NULLS LAST,id),

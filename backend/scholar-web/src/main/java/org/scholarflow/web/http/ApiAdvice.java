@@ -9,6 +9,7 @@ import org.scholarflow.auth.api.UnauthenticatedException;
 import org.scholarflow.common.api.AuditWriteException;
 import org.scholarflow.common.api.RequestContext;
 import org.scholarflow.portal.api.Claims;
+import org.scholarflow.portal.api.PortalReads;
 import org.scholarflow.web.infrastructure.AuditFailures;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -91,6 +92,8 @@ final class ApiAdvice implements ResponseBodyAdvice<Object> {
                 switch (error) {
                     case ApiFailure expected -> expected;
                     case Claims.Failure claim -> new ApiFailure(claim.code(), claim.getMessage());
+                    case PortalReads.Incomplete ignored ->
+                            new ApiFailure(SERVICE_UNAVAILABLE, "公开资料缺少可展示的出处");
                     case LoginNameTakenException ignored -> new ApiFailure(CONFLICT, "登录名已被使用");
                     case UnauthenticatedException ignored ->
                             new ApiFailure(UNAUTHENTICATED, "需要登录或登录信息无效");
@@ -108,13 +111,26 @@ final class ApiAdvice implements ResponseBodyAdvice<Object> {
                     case QueryTimeoutException ignored -> databaseUnavailable();
                     case org.scholarflow.web.application.WriteReceipts.Conflict conflict ->
                             new ApiFailure(CONFLICT, conflict.getMessage());
+                    case org.scholarflow.web.application.CorrectionService.NotFound ignored ->
+                            new ApiFailure(NOT_FOUND, "纠错记录不存在或不可见");
                     case org.scholarflow.processing.api.WorkReviews.Missing ignored ->
                             new ApiFailure(NOT_FOUND, "成果不存在");
                     case org.scholarflow.processing.api.WorkReviews.Conflict ignored ->
                             new ApiFailure(CONFLICT, "成果版本或审核条件已变化，请重新核对");
+                    case org.scholarflow.processing.api.MatchDecisions.Missing ignored ->
+                            new ApiFailure(NOT_FOUND, "候选或合并记录不存在");
+                    case org.scholarflow.processing.api.MatchDecisions.Conflict conflict ->
+                            new ApiFailure(CONFLICT, conflict.getMessage());
+                    case org.scholarflow.processing.api.MatchDecisions.InvalidInput invalid ->
+                            new ApiFailure(INVALID_INPUT, invalid.getMessage());
                     case org.scholarflow.web.application.ReviewDecisions.EvidenceUnavailable
                                     ignored ->
                             new ApiFailure(SERVICE_UNAVAILABLE, "无法保存审核依据，请稍后重试");
+                    case org.scholarflow.web.application.CandidateDecisions.EvidenceUnavailable
+                                    ignored ->
+                            new ApiFailure(SERVICE_UNAVAILABLE, "无法读写合并证据，请稍后重试");
+                    case org.scholarflow.web.application.ClaimWrites.ProofUnavailable ignored ->
+                            new ApiFailure(SERVICE_UNAVAILABLE, "无法保存或读取认领证明，请稍后重试");
                     case RestClientException ignored ->
                             new ApiFailure(
                                     SERVICE_UNAVAILABLE,

@@ -6631,7 +6631,7 @@ components:
               type: string
               minLength: 10
               maxLength: 2000
-              pattern: ^\S[\s\S]{8,}\S$
+              pattern: ^\s*\S[\s\S]{8,}\S\s*$
     ClaimSummary:
       type: object
       additionalProperties: false

@@ -24,6 +24,7 @@ const ScholarPortalPage = lazy(() =>
 )
 
 const SourcesPage = lazy(() => import('@/features/collection/SourcesPage'))
+const MatchReviewPage = lazy(() => import('@/features/admin/matching'))
 
 function Portal() {
   const session = useSession()
@@ -93,6 +94,20 @@ function Workspace({ page }: { page?: WorkspacePage }) {
       </AdminLayout>
     )
   }
+  if (page.to === '/admin/matches')
+    return (
+      <AdminLayout title={page.title}>
+        <Suspense fallback={<LoadingState label="正在加载候选记录" />}>
+          <MatchReviewPage
+            key={account.account_id}
+            api={api}
+            operator={account.account_id}
+            admin={account.roles.includes('admin')}
+            verify={verify}
+          />
+        </Suspense>
+      </AdminLayout>
+    )
   if (page.to === '/admin/claims')
     return (
       <Suspense fallback={<LoadingState label="正在加载认领审核" />}>

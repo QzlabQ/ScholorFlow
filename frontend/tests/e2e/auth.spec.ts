@@ -90,9 +90,9 @@ for (const register of [true, false]) {
       await page.getByRole('link', { name: '登录', exact: true }).click()
       await expect(page.getByRole('form', { name: '登录' })).toBeVisible()
       await page.getByRole('link', { name: '注册', exact: true }).click()
-    } else {
-      await page.getByRole('link', { name: '前往登录' }).click()
     }
+    // 私有工作区直接转到登录页，并把原地址留在路由状态中。
+    if (!register) await expect(page.getByRole('form', { name: '登录' })).toBeVisible()
     // 两页都有登录名和密码。只填写当前操作对应的表单。
     const form = page.getByRole('form', { name: action, exact: true })
     const login = form.getByLabel('登录名', { exact: true })

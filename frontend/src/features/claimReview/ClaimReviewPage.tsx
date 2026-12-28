@@ -52,26 +52,40 @@ export function ClaimReviewPage({
   const [checkingResult, setCheckingResult] = useState(false)
   const running = useRef(false)
   const proofUrls = useRef<string[]>([])
+  const listGeneration = useRef(0)
+  const detailGeneration = useRef(0)
+
+  function clearProofs() {
+    for (const url of proofUrls.current) URL.revokeObjectURL(url)
+    proofUrls.current = []
+    setProofs({})
+  }
 
   const loadList = useCallback(
     async (state: Filter, number: number) => {
+      const generation = ++listGeneration.current
       const { data } = await api.get('/claims', {
         query: { applicant_only: false, state, page: number, page_size: 20 },
       })
-      setList(data.items)
-      setTotal(data.total)
+      if (generation === listGeneration.current) {
+        setList(data.items)
+        setTotal(data.total)
+      }
     },
     [api],
   )
 
   const loadDetail = useCallback(
     async (id: string) => {
+      const generation = ++detailGeneration.current
       const { data } = await api.get('/claims/{application_id}', {
         path: { application_id: id },
       })
       if (data.claim.application_id !== id) throw new Error('申请编号与详情不符')
-      setDetail(data)
-      setProofs({})
+      if (generation === detailGeneration.current) {
+        setDetail(data)
+        clearProofs()
+      }
       return data
     },
     [api],
@@ -79,6 +93,7 @@ export function ClaimReviewPage({
 
   useEffect(() => {
     let active = true
+    const generation = listGeneration
     Promise.resolve()
       .then(() => loadList(filter, page))
       .catch((cause) => {
@@ -89,12 +104,14 @@ export function ClaimReviewPage({
       })
     return () => {
       active = false
+      generation.current++
     }
   }, [filter, page, loadList])
 
   useEffect(() => {
     if (!selected) return
     let active = true
+    const generation = detailGeneration
     Promise.resolve()
       .then(() => loadDetail(selected))
       .catch((cause) => {
@@ -102,6 +119,7 @@ export function ClaimReviewPage({
       })
     return () => {
       active = false
+      generation.current++
     }
   }, [selected, loadDetail])
 
@@ -129,13 +147,12 @@ export function ClaimReviewPage({
   }
 
   function choose(id: string) {
-    for (const url of proofUrls.current) URL.revokeObjectURL(url)
-    proofUrls.current = []
+    detailGeneration.current++
+    clearProofs()
     setSelected(id)
     setDetail(null)
     setChecked(false)
     setReason('')
-    setProofs({})
     setConfirmation(null)
     setRetry(null)
     setConflict(false)
@@ -149,7 +166,19 @@ export function ClaimReviewPage({
     setCheckingResult(true)
     try {
       let latest: Detail | null = null
-      if (selected) latest = await loadDetail(selected)
+      if (selected) {
+        try {
+          latest = await loadDetail(selected)
+        } catch (cause) {
+          if (!(cause instanceof ApiError && cause.status === 404)) throw cause
+          detailGeneration.current++
+          setDetail(null)
+          clearProofs()
+          setConfirmation(null)
+          setRetry(null)
+          setNotice('申请已移出当前可见范围，请核对队列。')
+        }
+      }
       await loadList(filter, page)
       setConflict(false)
       setUncertain(false)

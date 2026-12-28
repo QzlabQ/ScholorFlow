@@ -10,7 +10,9 @@ const applicantId = '00000000-0000-4000-8000-000000000011'
 const reviewerId = '00000000-0000-4000-8000-000000000012'
 const at = '2026-11-15T09:30:00+08:00'
 
-function setup(options: { conflict?: boolean; attachments?: string[] } = {}) {
+function setup(
+  options: { conflict?: boolean; hiddenAfterConflict?: boolean; attachments?: string[] } = {},
+) {
   const claim = {
     application_id: applicationId,
     portal_id: portalId,
@@ -35,8 +37,16 @@ function setup(options: { conflict?: boolean; attachments?: string[] } = {}) {
   }))
   const api = {
     get: vi.fn(async (path) => {
-      if (path === '/claims') return { data: { items: [claim], total: 1 } }
-      if (path === '/claims/{application_id}')
+      if (path === '/claims')
+        return {
+          data: {
+            items: current === 'withdrawn' ? [] : [claim],
+            total: current === 'withdrawn' ? 0 : 1,
+          },
+        }
+      if (path === '/claims/{application_id}') {
+        if (current === 'withdrawn' && options.hiddenAfterConflict)
+          throw new ApiError(404, 'NOT_FOUND', crypto.randomUUID())
         return {
           data: {
             claim: { ...claim, state: current },
@@ -45,6 +55,7 @@ function setup(options: { conflict?: boolean; attachments?: string[] } = {}) {
             history: [{ state: current, at }],
           },
         }
+      }
       return { data: new Blob(['proof']) }
     }),
     prepare,
@@ -97,6 +108,20 @@ it('T-22 另一方先撤回时读取已生效状态且不重复提交', async ()
   expect(await screen.findByText('状态 withdrawn')).toBeTruthy()
   expect(prepare).toHaveBeenCalledTimes(1)
   expect(screen.queryByRole('button', { name: '批准' })).toBeNull()
+})
+
+it('T-22 撤回后详情不可见时清除旧材料并刷新队列', async () => {
+  const { prepare } = setup({ conflict: true, hiddenAfterConflict: true })
+  fireEvent.click(await screen.findByText(applicationId))
+  await screen.findByText('申请本人门户')
+  fireEvent.click(screen.getByRole('checkbox', { name: '已核验证据' }))
+  fireEvent.click(screen.getByRole('button', { name: '批准' }))
+  fireEvent.click(screen.getByRole('button', { name: '确认提交' }))
+  await screen.findByText('申请已移出当前可见范围，请核对队列。')
+  expect(screen.queryByText('申请本人门户')).toBeNull()
+  expect(screen.queryByRole('button', { name: '批准' })).toBeNull()
+  await screen.findByText('共 0 项')
+  expect(prepare).toHaveBeenCalledTimes(1)
 })
 
 it('未读取证明时不能批准，驳回理由不足也不能提交', async () => {

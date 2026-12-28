@@ -64,7 +64,7 @@ def steps(command: str, kind: str | None = None) -> list[tuple[str, list[str], P
         ("backend-unit", [_maven(), "-B", "-ntp", "test"], BACKEND),
     ]
     integration = [
-        ("backend-package", [_maven(), "-B", "-ntp", "-DskipTests", "clean", "package"], BACKEND),
+        ("backend-package", [_maven(), "-B", "-ntp", "-DskipTests", "package"], BACKEND),
         ("migration", [python, "scripts/check_migrations.py"], ROOT),
         ("backend-integration", [_maven(), "-B", "-ntp", "-fae", "verify"], BACKEND),
         ("search", [python, "tests/integration/test_local_search.py", "-v"], ROOT),

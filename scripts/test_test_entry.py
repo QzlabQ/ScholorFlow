@@ -19,7 +19,8 @@ class TestEntryTests(unittest.TestCase):
         self.assertLess(names.index("migration"), names.index("chromium"))
         self.assertEqual([name for name, _, _ in integration],
                          ["backend-package", "migration", "backend-integration", "search"])
-        self.assertEqual(integration[0][1][-3:], ["-DskipTests", "clean", "package"])
+        self.assertEqual(integration[0][1][-2:], ["-DskipTests", "package"])
+        self.assertNotIn("clean", integration[0][1], "构包不能清除前一步单测和覆盖率产物")
         coverage = {name: args for name, args, _ in all_steps}
         self.assertIn("-N", coverage["jacoco-merge"])
         self.assertNotIn("-N", coverage["jacoco-report"])

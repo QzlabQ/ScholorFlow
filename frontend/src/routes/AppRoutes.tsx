@@ -13,12 +13,17 @@ import { WorkspacePreview } from './WorkspacePreview'
 
 const CorrectionsRoute = lazy(() => import('./CorrectionsRoute'))
 const AchievementReviews = lazy(() => import('@/features/admin/AchievementReviews'))
+const ClaimReviewRoute = lazy(() => import('./ClaimReviewRoute'))
+const MessagesRoute = lazy(() => import('./MessagesRoute'))
+const ClaimsRoute = lazy(() => import('./ClaimsRoute'))
 const StatisticsPage = lazy(() => import('@/features/statistics/StatisticsPage'))
 const ScholarPortalPage = lazy(() =>
   import('@/features/scholar/ScholarPortalPage').then((module) => ({
     default: module.ScholarPortalPage,
   })),
 )
+
+const SourcesPage = lazy(() => import('@/features/collection/SourcesPage'))
 
 function Portal() {
   const session = useSession()
@@ -46,7 +51,23 @@ function Workspace({ page }: { page?: WorkspacePage }) {
     const staff = account.roles.some((role) => role !== 'researcher')
     return <Navigate replace to={staff ? '/admin' : '/researcher'} />
   }
-  if (!canVisit(page, account)) {
+  const allowed = canVisit(page, account)
+  if (allowed && (page.to === '/admin/notifications' || page.to === '/researcher/messages'))
+    return (
+      <Suspense fallback={<LoadingState label="正在加载消息" />}>
+        <MessagesRoute admin={page.kind === 'admin'} />
+      </Suspense>
+    )
+  if (allowed && page.to === '/admin/sources') {
+    return (
+      <AdminLayout title={page.title}>
+        <Suspense fallback={<LoadingState label="正在加载来源与导入" />}>
+          <SourcesPage api={api} verify={verify} admin={account.roles.includes('admin')} />
+        </Suspense>
+      </AdminLayout>
+    )
+  }
+  if (!allowed) {
     return (
       <PublicLayout>
         <main className="shell py-16">
@@ -72,6 +93,12 @@ function Workspace({ page }: { page?: WorkspacePage }) {
       </AdminLayout>
     )
   }
+  if (page.to === '/admin/claims')
+    return (
+      <Suspense fallback={<LoadingState label="正在加载认领审核" />}>
+        <ClaimReviewRoute />
+      </Suspense>
+    )
   return <WorkspacePreview key={page.to} page={page} />
 }
 
@@ -117,9 +144,19 @@ export function AppRoutes() {
           <Route path="/register" element={<AuthPage mode="register" />} />
         </Route>
         <Route path="/workspace" element={<Workspace />} />
-        {workspacePages.map((page) => (
-          <Route key={page.to} path={page.to} element={<Workspace page={page} />} />
-        ))}
+        <Route
+          path="/researcher/claims"
+          element={
+            <Suspense fallback={<LoadingState label="正在加载认领申请" />}>
+              <ClaimsRoute />
+            </Suspense>
+          }
+        />
+        {workspacePages
+          .filter((page) => page.to !== '/researcher/claims')
+          .map((page) => (
+            <Route key={page.to} path={page.to} element={<Workspace page={page} />} />
+          ))}
       </Route>
       {import.meta.env.DEV && import.meta.env.VITE_API_MOCK && (
         <Route path="/dev/api" element={<ApiPreview />} />

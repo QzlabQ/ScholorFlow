@@ -143,7 +143,13 @@ function setup(state = 'queued', scenario = 'normal', role = 'collector') {
         body: JSON.parse(String(init.body)),
         key: new Headers(init.headers).get('Idempotency-Key'),
       })
-      if (scenario === 'network' && writes.length === 1) throw new TypeError()
+      if (writes.length === 1 && ['network', 'committed', 'offline'].includes(scenario)) {
+        if (scenario === 'committed') {
+          detail.version = 8
+          detail.stop_requested = true
+        }
+        throw new TypeError()
+      }
       if (scenario === 'conflict') {
         detail.version = 8
         detail.stop_requested = true
@@ -162,6 +168,9 @@ function setup(state = 'queued', scenario = 'normal', role = 'collector') {
       }
     if (route === '/api/v1/collection-task-counts')
       return { body: { today: 1, running: 0, pending: 1, failed: 0, updated_at: date } }
+    if (route === root && url.searchParams.has('q') && scenario === 'network')
+      return { body: page([]) }
+    if (route === location && writes.length && scenario === 'offline') throw new TypeError()
     if (route === root) return { body: page([row]) }
     if (route === location) return { body: detail }
     if (route === location + '/batches')
@@ -340,4 +349,44 @@ it('待处理卡片同时读取排队和重试状态，刷新保留来源筛选'
     .map((url) => url.searchParams.get('state'))
   expect(states).toContain('queued')
   expect(states).toContain('retry')
+})
+
+it('停止已受理但响应丢失，重新读取实际结果并清除旧请求', async () => {
+  const writes = setup('running', 'committed')
+  await panel()
+  click('停止')
+  click('确认提交')
+  await screen.findByText(/等待当前批次保存完成/)
+  expect(screen.queryByText('重试原请求')).toBeNull()
+  expect(writes).toHaveLength(1)
+})
+it('响应丢失且核对失败时只允许再查结果', async () => {
+  const writes = setup('running', 'offline')
+  await panel()
+  click('停止')
+  click('确认提交')
+  await screen.findByText('重新核对结果')
+  expect(screen.queryByText('重试原请求')).toBeNull()
+  expect(writes).toHaveLength(1)
+})
+it('确认版本和状态未变化后才能用同一个请求键重试停止', async () => {
+  const writes = setup('running', 'network')
+  await panel()
+  click('停止')
+  click('确认提交')
+  await screen.findByText(/任务状态和版本未变化/)
+  click('重试原请求')
+  await screen.findByText(/请求已受理/)
+  expect(writes[0]?.key).toBeTruthy()
+  expect(writes[1]).toEqual(writes[0])
+})
+it('创建回执丢失且发现同名任务时列出编号，不猜测是否为同一任务', async () => {
+  const writes = setup('queued', 'committed')
+  await creation()
+  fill('起始年份', '2020')
+  click('创建任务')
+  const warning = await screen.findByText(/发现同来源同名任务/)
+  expect(warning.textContent).toContain(id)
+  expect(screen.queryByText('重试原请求')).toBeNull()
+  expect(writes).toHaveLength(1)
 })

@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Button, Card, Input, Pagination, ErrorState } from '@/components/ui'
 import { useSources, type Access } from './sources'
-import { createBody, modes, prepareCreate, type Task } from './tasks'
+import { createBody, modes, creationAttempt, type Task } from './tasks'
 import { useTaskWrite } from './useTaskWrite'
 
 export function TaskCreation({
@@ -55,7 +55,7 @@ export function TaskCreation({
           warn('')
           try {
             const body = createBody(new FormData(e.currentTarget), source, mode, previous)
-            void write.run(prepareCreate(access.api, body))
+            void write.run(creationAttempt(access.api, body))
           } catch (err) {
             warn(err instanceof Error ? err.message : '请核对任务参数。')
           }
@@ -194,7 +194,7 @@ export function TaskCreation({
         <div className="flex gap-2">
           {write.retry ? (
             <Button onClick={write.retry} disabled={write.busy}>
-              重试原请求
+              {write.canRetry ? '重试原请求' : '重新核对结果'}
             </Button>
           ) : (
             <Button type="submit" disabled={!source || locked}>

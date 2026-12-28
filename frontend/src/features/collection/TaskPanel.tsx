@@ -101,7 +101,7 @@ export function TaskPanel({ access, id, close, repeat }: Props) {
       )}
       {write.retry && (
         <Button onClick={write.retry} disabled={write.busy}>
-          重试原请求
+          {write.canRetry ? '重试原请求' : '重新核对结果'}
         </Button>
       )}
       {error ? (
@@ -195,7 +195,29 @@ export function TaskPanel({ access, id, close, repeat }: Props) {
           }
           pause(true)
           void write
-            .run(prepareControl(access.api, confirm.task, confirm.action))
+            .run({
+              send: prepareControl(access.api, confirm.task, confirm.action),
+              check: async () => {
+                const result = await refetch()
+                const latest = result.data?.data
+                if (result.error || !latest) throw new Error('无法读取任务')
+                if (
+                  latest.version !== confirm.task.version ||
+                  latest.state !== confirm.task.state ||
+                  latest.stop_requested !== confirm.task.stop_requested ||
+                  !controls(latest).includes(confirm.action)
+                ) {
+                  return {
+                    status: 'changed',
+                    message: '任务状态或版本已变化，已更新进度，原请求不会重发。',
+                  }
+                }
+                return {
+                  status: 'unchanged',
+                  message: '任务状态和版本未变化，可沿用原请求键重试。',
+                }
+              },
+            })
             .finally(() => pause(false))
         }}
       />

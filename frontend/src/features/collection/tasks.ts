@@ -117,3 +117,35 @@ export function prepareControl(api: Access['api'], task: Task, action: Action) {
     return data
   }
 }
+
+// 列表没有原请求键。同名记录只作核对线索，不能当作创建回执。
+export function creationAttempt(api: Access['api'], body: DraftTask) {
+  return {
+    send: prepareCreate(api, body),
+    check: async () => {
+      const { data } = await api.get('/collection-tasks', {
+        query: { source_id: body.source_id, q: body.name, page: 1, page_size: 20 },
+      })
+      const rows = data.items.filter(
+        (row) => row.source_id === body.source_id && row.name === body.name,
+      )
+      if (rows.length)
+        return {
+          status: 'unknown' as const,
+          message:
+            '发现同来源同名任务 ' +
+            rows.map((row) => row.task_id).join('、') +
+            '。无法确定是否为本次创建，请返回列表核对，暂勿重复创建。',
+        }
+      if (data.total || data.has_next || data.items.length)
+        return {
+          status: 'unknown' as const,
+          message: '查询存在相似结果，无法确认是否已创建，请先核对任务列表。',
+        }
+      return {
+        status: 'unchanged' as const,
+        message: '未查到同来源同名任务，创建结果仍未确认。如需重试，请沿用原请求键。',
+      }
+    },
+  }
+}

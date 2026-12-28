@@ -12,6 +12,7 @@ import { canVisit, workspacePages, type WorkspacePage } from './workspacePages'
 import { WorkspacePreview } from './WorkspacePreview'
 
 const CorrectionsRoute = lazy(() => import('./CorrectionsRoute'))
+const MessagesRoute = lazy(() => import('./MessagesRoute'))
 const ClaimsRoute = lazy(() => import('./ClaimsRoute'))
 const StatisticsPage = lazy(() => import('@/features/statistics/StatisticsPage'))
 const ScholarPortalPage = lazy(() =>
@@ -49,6 +50,12 @@ function Workspace({ page }: { page?: WorkspacePage }) {
     return <Navigate replace to={staff ? '/admin' : '/researcher'} />
   }
   const allowed = canVisit(page, account)
+  if (allowed && (page.to === '/admin/notifications' || page.to === '/researcher/messages'))
+    return (
+      <Suspense fallback={<LoadingState label="正在加载消息" />}>
+        <MessagesRoute admin={page.kind === 'admin'} />
+      </Suspense>
+    )
   if (allowed && page.to === '/admin/sources') {
     return (
       <AdminLayout title={page.title}>

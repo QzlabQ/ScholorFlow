@@ -8,6 +8,7 @@ import { workspacePages } from './workspacePages'
 import { WorkspacePreview } from './WorkspacePreview'
 
 const CorrectionsRoute = lazy(() => import('./CorrectionsRoute'))
+const StatisticsPage = lazy(() => import('@/features/statistics/StatisticsPage'))
 const ScholarPortalPage = lazy(() =>
   import('@/features/scholar/ScholarPortalPage').then((module) => ({
     default: module.ScholarPortalPage,
@@ -18,6 +19,14 @@ export function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={<PublicSearchPage />} />
+      <Route
+        path="/statistics"
+        element={
+          <Suspense fallback={<LoadingState label="正在加载成果统计" />}>
+            <StatisticsPage />
+          </Suspense>
+        }
+      />
       <Route path="/achievements/:id" element={<PublicDetailPage kind="achievement" />} />
       <Route path="/scholar-records/:id" element={<PublicDetailPage kind="scholar" />} />
       <Route path="/institutions/:id" element={<PublicDetailPage kind="institution" />} />

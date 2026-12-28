@@ -134,6 +134,16 @@ class JdbcPortalReads implements PortalReads {
     }
 
     @Override
+    public boolean hasProfileSourceRows(UUID id) {
+        return jdbc.sql(
+                        "SELECT EXISTS(SELECT FROM profile_source ps JOIN scholar_portal p "
+                                + "ON p.scholar_id=ps.scholar_id WHERE p.id=:id)")
+                .param("id", id)
+                .query(Boolean.class)
+                .single();
+    }
+
+    @Override
     public Optional<JsonNode> portal(UUID id) {
         return jdbc.sql(PORTAL).param("id", id).query(String.class).optional().map(this::complete);
     }

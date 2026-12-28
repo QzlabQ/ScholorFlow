@@ -49,6 +49,8 @@ GRANT UPDATE (read_at) ON notification_event TO :"web";
 GRANT INSERT, UPDATE (next_run_at, stop_requested, state, finished_at, retry_count)
     ON collection_task TO :"web";
 GRANT DELETE ON claim_draft, claim_attachment, search_snapshot TO :"web";
+-- 署名单位纠错后，网站移除该成果不再使用的机构关联。
+GRANT DELETE ON achievement_institution TO :"web";
 GRANT EXECUTE ON FUNCTION decide_claim(uuid,bigint,uuid,text,text,uuid),
     control_task(uuid,bigint,uuid,text,uuid), verify_work_page(uuid,text,integer,uuid[]) TO :"web";
 

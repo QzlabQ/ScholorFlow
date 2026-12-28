@@ -32,6 +32,7 @@ USER_AGENT = "ScholarFlow/1.0 (https://github.com/QzlabQ/ScholorFlow; mailto:tea
 OPENALEX_SELECT = "id,doi,title,publication_year,publication_date,type,authorships,concepts"
 MIN_INTERVAL_SECONDS = 1.05
 TARGET_TRIAL_COUNT = 100
+DEMO_COUNTS = dict(paper=10000, patent=500, project=500, award=200)
 
 TRIAL_INSTITUTIONS: tuple[tuple[str, str, str], ...] = (
     ("I20231570", "Peking University", "CN"),
@@ -409,8 +410,7 @@ def verify_reread(
     }
 
 
-def cross_check_live_directories(projected: list[dict[str, Any]], root: Path) -> dict[str, Any]:
-    """核对本地目录样本（public.json 与 D02-dblp.csv），并在线抽检 Crossref（D03）与基准 OpenAlex 条目。"""
+def directory_baseline(root: Path):
     public = json.loads((root / "tests/fixtures/sources/public.json").read_text(encoding="utf-8"))
     d01_sample = public["D01"]
     d03_sample = public["D03"]
@@ -420,6 +420,34 @@ def cross_check_live_directories(projected: list[dict[str, Any]], root: Path) ->
     d03_doi = normalize_doi(d03_sample["raw"]["message"]["DOI"])
     d02_dois = {normalize_doi(row.get("doi")) for row in d02_rows}
 
+    return d01_sample, baseline_doi, d03_doi, d02_dois
+
+
+def validate_directory_checks(root: Path, evidence: dict, results: list[dict]) -> None:
+    _, baseline, crossref, dblp = directory_baseline(root)
+    flags = (
+        "public_json_d01_d03_doi_matched", "approved_dblp_has_baseline_doi",
+        "live_d01_baseline_id_matched", "live_d03_baseline_doi_matched",
+    )
+    if (not baseline or baseline != crossref or baseline not in dblp
+            or not isinstance(evidence, dict) or normalize_doi(evidence.get("baseline_doi")) != baseline
+            or any(evidence.get(flag) is not True for flag in flags)):
+        raise ValueError("目录核对未通过或缺少基准依据")
+
+    checks = evidence.get("trial_crossref_spot_checks")
+    if not isinstance(checks, list) or len(checks) != 2:
+        raise ValueError("目录核对需要两条 Crossref 抽检记录")
+    remaining = {work["id"]: normalize_doi(work.get("doi")) for work in results}
+    for check in checks:
+        doi = remaining.pop(check.get("openalex_id"), None) if isinstance(check, dict) else None
+        if (not doi or normalize_doi(check.get("doi")) != doi or normalize_doi(check.get("crossref_doi")) != doi
+                or check.get("doi_matched") is not True or check.get("crossref_title_present") is not True):
+            raise ValueError("目录核对的 Crossref 抽检与试读记录不符")
+
+
+def cross_check_live_directories(projected: list[dict[str, Any]], root: Path) -> dict[str, Any]:
+    """核对本地目录样本（public.json 与 D02-dblp.csv），并在线抽检 Crossref（D03）与基准 OpenAlex 条目。"""
+    d01_sample, baseline_doi, d03_doi, d02_dois = directory_baseline(root)
     time.sleep(MIN_INTERVAL_SECONDS)
     oa_single_url = (
         f"{OPENALEX_ENDPOINT}/https://doi.org/{baseline_doi}"
@@ -549,12 +577,7 @@ def build_demo_manifest(
 
     summary = summarize_trial_records(trial_payload["results"])
     real_papers = summary["unique_ids"]
-    simulated_composition = {
-        "paper": 10000,
-        "patent": 500,
-        "project": 500,
-        "award": 200,
-    }
+    simulated_composition = DEMO_COUNTS.copy()
     total_by_type = {
         "paper": real_papers + simulated_composition["paper"],
         "patent": simulated_composition["patent"],
@@ -616,13 +639,13 @@ def build_demo_manifest(
                 {
                     "step": 1,
                     "phase": "CLOUD-10",
-                    "description": "使用 tests/fixtures/sources/public.json 与 tests/fixtures/demo/openalex-trial-100.json 验证 D01/D03 试读及来源桶写入",
+                    "description": "离线复核试读摘要与目录抽检记录，不写入来源桶",
                     "command": "python scripts/data/demo_plan.py check",
                 },
                 {
                     "step": 2,
                     "phase": "CLOUD-10",
-                    "description": "核对本地/云端受控导入文件，从完整 DBLP 2024-11-04 快照提取交集，并准备模拟目录文件",
+                    "description": "用首批 98 个不同 DOI 和另备的完整 DBLP 快照试提取。目标 2000 至 5000 条交集需扩大 D01 输入后替换 --papers 文件重跑",
                     "command": "python scripts/data/import_preparation.py dblp --snapshot <DBLP_XML_GZ> --dtd <DBLP_DTD> --papers tests/fixtures/demo/openalex-trial-100.json --output-dir .local/demo/approved",
                 },
                 {
@@ -634,8 +657,8 @@ def build_demo_manifest(
                 {
                     "step": 4,
                     "phase": "CLOUD-15",
-                    "description": "生成并校验 10,000 项性能/演示模拟基线（需先确认目标库为云端演示环境且独立记录真实与模拟计数）",
-                    "command": "python scripts/data/generate.py performance --output-dir .local/demo/fixtures && python scripts/data/validate.py performance --output-dir .local/demo/fixtures",
+                    "description": "按演示配比独立生成并校验 11200 项模拟成果，不叠加性能集或目录样本。真实论文另行导入并核对",
+                    "command": "python scripts/data/generate_demo.py",
                 },
             ],
         },
@@ -718,6 +741,7 @@ def validate_demo_plan(demo_dir: Path, root: Path) -> dict[str, Any]:
     if set(summary["represented_subfields"]) != {item[0] for item in TRIAL_SUBFIELDS}:
         raise ValueError("试读样本未覆盖全部六个计算机研究方向")
 
+    validate_directory_checks(root, manifest["trial_verification"].get("directory_cross_check"), results)
     recorded_summary = manifest.get("trial_verification", {}).get("d01_summary")
     if recorded_summary != summary:
         raise ValueError("清单中的 d01_summary 与试读文件统计不一致")
@@ -743,6 +767,9 @@ def validate_demo_plan(demo_dir: Path, root: Path) -> dict[str, Any]:
         raise ValueError("演示清单论文总数超出 10,000 至 20,000 范围")
     if (totals.get("patent"), totals.get("project"), totals.get("award")) != (500, 500, 200):
         raise ValueError("演示清单专利、项目或奖励数量与 demo 约定不符")
+    simulated = plan.get("simulated_composition", {}).get("planned_counts_by_type")
+    if simulated != DEMO_COUNTS or totals != dict(DEMO_COUNTS, paper=DEMO_COUNTS["paper"] + summary["unique_ids"]):
+        raise ValueError("模拟数量与试读、演示合计不符")
     total_dedup = plan.get("planned_total_deduplicated")
     if not 11200 <= total_dedup <= 21200 or total_dedup != sum(totals.values()):
         raise ValueError("演示清单去重总数与各类型合计或目标范围不符")

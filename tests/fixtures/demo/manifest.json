@@ -31,13 +31,13 @@
     "rebuild_steps": [
       {
         "command": "python scripts/data/demo_plan.py check",
-        "description": "使用 tests/fixtures/sources/public.json 与 tests/fixtures/demo/openalex-trial-100.json 验证 D01/D03 试读及来源桶写入",
+        "description": "离线复核试读摘要与目录抽检记录，不写入来源桶",
         "phase": "CLOUD-10",
         "step": 1
       },
       {
         "command": "python scripts/data/import_preparation.py dblp --snapshot <DBLP_XML_GZ> --dtd <DBLP_DTD> --papers tests/fixtures/demo/openalex-trial-100.json --output-dir .local/demo/approved",
-        "description": "核对本地/云端受控导入文件，从完整 DBLP 2024-11-04 快照提取交集，并准备模拟目录文件",
+        "description": "用首批 98 个不同 DOI 和另备的完整 DBLP 快照试提取。目标 2000 至 5000 条交集需扩大 D01 输入后替换 --papers 文件重跑",
         "phase": "CLOUD-10",
         "step": 2
       },
@@ -48,8 +48,8 @@
         "step": 3
       },
       {
-        "command": "python scripts/data/generate.py performance --output-dir .local/demo/fixtures && python scripts/data/validate.py performance --output-dir .local/demo/fixtures",
-        "description": "生成并校验 10,000 项性能/演示模拟基线（需先确认目标库为云端演示环境且独立记录真实与模拟计数）",
+        "command": "python scripts/data/generate_demo.py",
+        "description": "按演示配比独立生成并校验 11200 项模拟成果，不叠加性能集或目录样本。真实论文另行导入并核对",
         "phase": "CLOUD-15",
         "step": 4
       }

@@ -70,6 +70,25 @@ class DemoPlanTests(unittest.TestCase):
             shutil.copyfile(ROOT / rel, dest)
         return target / "tests/fixtures/demo", target
 
+    def test_rejects_missing_or_inconsistent_directory_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            demo_dir, root = self._copy_demo_workspace(Path(tmp))
+            path = demo_dir / "manifest.json"
+            original = path.read_bytes()
+            for mutate in (
+                lambda e: e.update(approved_dblp_has_baseline_doi=False),
+                lambda e: e.update(live_d03_baseline_doi_matched=False),
+                lambda e: e.update(trial_crossref_spot_checks=[]),
+                lambda e: e["trial_crossref_spot_checks"][0].update(crossref_doi="10.1234/other"),
+                lambda e: e.update(trial_crossref_spot_checks=e["trial_crossref_spot_checks"][:1] * 2),
+            ):
+                with self.subTest(mutation=mutate):
+                    manifest = json.loads(original)
+                    mutate(manifest["trial_verification"]["directory_cross_check"])
+                    path.write_text(json.dumps(manifest), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "目录核对"):
+                        demo_plan.validate_demo_plan(demo_dir, root)
+
     def test_rejects_tampered_digest_forbidden_keys_and_bad_counts(self):
         with tempfile.TemporaryDirectory() as tmp:
             demo_dir, temp_root = self._copy_demo_workspace(Path(tmp))

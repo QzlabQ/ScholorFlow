@@ -11,6 +11,8 @@ public interface PortalReads {
 
     boolean publicExists(UUID id);
 
+    boolean hasProfileSourceRows(UUID id);
+
     Optional<JsonNode> portal(UUID id);
 
     Optional<JsonNode> settings(UUID id, UUID owner);

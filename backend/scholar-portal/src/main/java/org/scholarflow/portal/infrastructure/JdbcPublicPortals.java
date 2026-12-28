@@ -44,9 +44,9 @@ class JdbcPublicPortals implements PublicPortals {
         FROM profile_source ps JOIN scholar s ON s.id=ps.scholar_id
         JOIN source_record r ON r.id=ps.record_id JOIN data_source d ON d.id=r.source_id
         WHERE ps.display_allowed AND s.is_public AND char_length(s.name) BETWEEN 1 AND 200
-          AND normalize(s.name, NFKC) !~ '%s' AND %s
+          AND %s
         """
-                    .formatted(CONTACT, PUBLIC_SOURCE);
+                    .formatted(PUBLIC_SOURCE);
 
     // 门户展示项不能替代署名核实。计数和分页使用同一条件和数据库快照。
     private static final String VISIBLE =
@@ -75,6 +75,17 @@ class JdbcPublicPortals implements PublicPortals {
     private static final Pattern DOI_VALUE =
             Pattern.compile(
                     "(?i)^(?:https?://(?:dx\\.)?doi\\.org/)?10\\.\\d{4,9}/[-._;():+~,A-Za-z0-9]+$");
+    private static final Pattern BIBLIOGRAPHIC_URL =
+            Pattern.compile(
+                    "(?i:https://(?:openalex[.]org/W[0-9]{1,10}"
+                            + "|api[.]openalex[.]org/works/(?:W[0-9]{1,10}|https://doi[.]org/"
+                            + DOI
+                            + ")(?:[?]select=id,doi,title,publication_year,publication_date)?"
+                            + "|api[.]crossref[.]org/works/"
+                            + DOI
+                            + ")|https?://(?:dx[.])?doi[.]org/"
+                            + DOI
+                            + ")");
     private static final Pattern YEAR_RANGE =
             Pattern.compile("(?:18|19|20)\\d{2}\\s*[-–—]\\s*(?:18|19|20)\\d{2}");
 
@@ -101,9 +112,12 @@ class JdbcPublicPortals implements PublicPortals {
     }
 
     private static Source source(ResultSet rs) throws SQLException {
+        String sourceUrl = rs.getString("source_url");
         return new Source(
-                rs.getString("source_name"),
-                rs.getString("source_url"),
+                display(rs.getString("source_name"), "已隐藏"),
+                BIBLIOGRAPHIC_URL.matcher(sourceUrl).matches()
+                        ? sourceUrl
+                        : display(sourceUrl, "已隐藏"),
                 rs.getTimestamp("collected_at").toInstant());
     }
 
@@ -143,6 +157,10 @@ class JdbcPublicPortals implements PublicPortals {
                         """
                 SELECT p.owner_id IS NOT NULL AS claimed, p.version,p.display_text,p.updated_at,
                        s.id,s.name,s.version AS scholar_version,
+                       CASE WHEN nullif(btrim(s.orcid),'') IS NULL THEN 'missing'
+                         WHEN p.field_policy @> '{"show_orcid":true}' THEN 'public' ELSE 'protected' END AS orcid_display_status,
+                       CASE WHEN nullif(btrim(s.research_area),'') IS NULL THEN 'missing'
+                         WHEN p.field_policy @> '{"show_research_area":true}' THEN 'public' ELSE 'protected' END AS research_area_display_status,
                        (SELECT max(u.changed_at) FROM update_record u
                         WHERE u.entity_type='scholar' AND u.entity_id=s.id AND u.to_version=s.version) AS changed_at,
                        CASE WHEN p.field_policy @> '{"show_orcid":true}' THEN s.orcid END AS orcid,
@@ -159,7 +177,7 @@ class JdbcPublicPortals implements PublicPortals {
                                             "scholar",
                                             rs.getObject("id", UUID.class),
                                             id,
-                                            rs.getString("name"),
+                                            display(rs.getString("name"), "已隐藏"),
                                             rs.getString("orcid"),
                                             display(rs.getString("area"), null),
                                             affiliations,
@@ -179,7 +197,9 @@ class JdbcPublicPortals implements PublicPortals {
                                     rs.getLong("version"),
                                     text.isBlank() ? null : display(text, null),
                                     count,
-                                    updated);
+                                    updated,
+                                    rs.getString("orcid_display_status"),
+                                    rs.getString("research_area_display_status"));
                         })
                 .optional();
     }

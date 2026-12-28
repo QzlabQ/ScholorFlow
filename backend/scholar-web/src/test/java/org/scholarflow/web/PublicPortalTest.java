@@ -172,6 +172,8 @@ class PublicPortalTest {
         UUID p = portal("Li");
         JsonNode profile = get(p.toString(), 200);
         assertThat(profile.path("claimed").asBoolean()).isFalse();
+        assertThat(profile.path("orcid_display_status").asString()).isEqualTo("missing");
+        assertThat(profile.path("research_area_display_status").asString()).isEqualTo("protected");
         assertThat(profile.at("/scholar/name").asString()).isEqualTo("Li");
         assertThat(profile.at("/scholar/research_area").isMissingNode()).isTrue();
         assertThat(profile.at("/scholar/sources").size()).isOne();
@@ -189,6 +191,7 @@ class PublicPortalTest {
                 .update();
         profile = get(p.toString(), 200);
         assertThat(profile.path("claimed").asBoolean()).isTrue();
+        assertThat(profile.path("research_area_display_status").asString()).isEqualTo("public");
         assertThat(profile.toString()).doesNotContain(owner.toString());
         assertThat(profile.at("/scholar/research_area").asString()).isEqualTo("Computing");
         jdbc.sql(

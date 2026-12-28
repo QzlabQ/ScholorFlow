@@ -36,7 +36,9 @@ public interface PublicPortals {
             long version,
             String displayText,
             long visibleCount,
-            Instant updatedAt) {}
+            Instant updatedAt,
+            String orcidDisplayStatus,
+            String researchAreaDisplayStatus) {}
 
     record Byline(
             String rawName,

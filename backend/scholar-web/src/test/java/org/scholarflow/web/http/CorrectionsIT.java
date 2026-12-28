@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 import jakarta.servlet.http.Cookie;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -15,8 +16,11 @@ import org.scholarflow.auth.api.Accounts;
 import org.scholarflow.auth.api.SessionGrant;
 import org.scholarflow.auth.api.Sessions;
 import org.scholarflow.common.testing.RoleDatabase;
+import org.scholarflow.notification.api.DeliveryQueue;
+import org.scholarflow.notification.infrastructure.DeliveryConfiguration;
 import org.scholarflow.web.WebApplication;
 import org.scholarflow.web.security.CsrfTokens;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
@@ -375,10 +379,426 @@ class CorrectionsIT {
                 csrf.issue(CsrfTokens.sessionBinding(grant.token())));
     }
 
+    private record Fixture(JdbcClient jdbc, Client admin, Client reporter, UUID work) {}
+
+    private Fixture prepareCase(
+            RoleDatabase database, org.springframework.context.ConfigurableApplicationContext app)
+            throws Exception {
+        mvc =
+                MockMvcBuilders.webAppContextSetup((WebApplicationContext) app)
+                        .addFilters(app.getBean(ApiFilter.class))
+                        .build();
+        mapper = app.getBean(ObjectMapper.class);
+        var jdbc = app.getBean(JdbcClient.class);
+        var accounts = app.getBean(Accounts.class);
+        var sessions = app.getBean(Sessions.class);
+        var csrf = app.getBean(CsrfTokens.class);
+        Client admin = createAccount(accounts, sessions, jdbc, csrf, "decision_admin", "admin");
+        Client reporter =
+                createAccount(accounts, sessions, jdbc, csrf, "decision_user", "researcher");
+        UUID work;
+        try (var connection = database.openConnection(RoleDatabase.Role.WORKER)) {
+            connection.setAutoCommit(false);
+            var worker = JdbcClient.create(new SingleConnectionDataSource(connection, true));
+            worker.sql(
+                            "SELECT set_config('sf.request_id',?::text,true),set_config('sf.system_actor','fixture',true),set_config('sf.reason','fixture',true)")
+                    .param(UUID.randomUUID())
+                    .query((r, n) -> r.getString(1))
+                    .single();
+            work = createPublicAchievement(jdbc, worker);
+            connection.commit();
+        }
+        return new Fixture(jdbc, admin, reporter, work);
+    }
+
+    @Test
+    void t19OnlyCommitsVerifiedRevisionWithHistoryIndexAndNotice(@TempDir Path storage)
+            throws Exception {
+        try (var database = new RoleDatabase();
+                var app = database.start(WebApplication.class, storage, RoleDatabase.Role.WEB)) {
+            var setup = prepareCase(database, app);
+            var jdbc = setup.jdbc();
+            var admin = setup.admin();
+            var reporter = setup.reporter();
+            var work = setup.work();
+            String path = submitCase(jdbc, reporter, "achievement", work, 1);
+            String other = submitCase(jdbc, reporter, "achievement", work, 1);
+            String decide = path + "/decisions";
+            String revisions = path + "/revisions";
+            var start = decision("processing", 1);
+            var proposal = draft(1, "title", "Corrected Title");
+            assertThat(write(decide, reporter, UUID.randomUUID(), start).getStatus())
+                    .isEqualTo(403);
+            assertThat(write(revisions, admin, UUID.randomUUID(), proposal).getStatus())
+                    .isEqualTo(409);
+            var startKey = UUID.randomUUID();
+            assertThat(write(decide, admin, startKey, start).getStatus()).isEqualTo(200);
+            assertThat(write(decide, admin, UUID.randomUUID(), start).getStatus()).isEqualTo(409);
+            assertThat(
+                            write(
+                                            revisions,
+                                            admin,
+                                            UUID.randomUUID(),
+                                            draft(1, "raw_name", "wrong"))
+                                    .getStatus())
+                    .isEqualTo(400);
+            var key = UUID.randomUUID();
+            var saved = write(revisions, admin, key, proposal);
+            assertThat(saved.getStatus()).isEqualTo(201);
+            String ref = readJson(saved).path("resolution_ref").asString();
+            String location = revisions + "/" + ref;
+            assertThat(saved.getHeader("Location")).isEqualTo(location);
+            assertThat(write(revisions, admin, key, proposal).getHeader("Location"))
+                    .isEqualTo(location);
+            assertThat(get(location, reporter).getStatus()).isEqualTo(403);
+            assertThat(get(other + "/revisions/" + ref, admin).getStatus()).isEqualTo(404);
+            var loaded = readJson(get(location, admin));
+            assertThat(loaded.path("proposed").path("changes").get(0).path("new_value").asString())
+                    .isEqualTo("Corrected Title");
+            assertThat(loaded.path("revision").path("resolution_ref").asString()).isEqualTo(ref);
+            assertThat(write(other + "/decisions", admin, UUID.randomUUID(), start).getStatus())
+                    .isEqualTo(200);
+            var accept = decision("accepted", 1);
+            accept.put("resolution_ref", ref);
+            assertThat(write(other + "/decisions", admin, UUID.randomUUID(), accept).getStatus())
+                    .isEqualTo(409);
+            var otherSaved = write(other + "/revisions", admin, UUID.randomUUID(), proposal);
+            var stale = decision("accepted", 1);
+            stale.put("resolution_ref", readJson(otherSaved).path("resolution_ref").asString());
+
+            // 仅在当前测试容器内模拟最后一步登记通知失败，验证此前的写入全部回滚。
+            UUID acceptKey = UUID.randomUUID();
+            try (var migration = database.openMigrationConnection();
+                    var sql = migration.createStatement()) {
+                sql.execute(
+                        "ALTER TABLE scholar.notification_event ADD CONSTRAINT fail_accept CHECK (status<>'accepted')");
+                assertThat(write(decide, admin, acceptKey, accept).getStatus()).isBetween(500, 599);
+                sql.execute("ALTER TABLE scholar.notification_event DROP CONSTRAINT fail_accept");
+            }
+            assertThat(
+                            jdbc.sql("SELECT title FROM achievement WHERE id=?")
+                                    .param(work)
+                                    .query(String.class)
+                                    .single())
+                    .isEqualTo("公开成果");
+            assertThat(readJson(get(path, admin)).path("state").asString()).isEqualTo("processing");
+            assertThat(jdbc.sql("SELECT count(*) FROM index_task").query(Integer.class).single())
+                    .isEqualTo(1);
+            assertThat(write(decide, admin, acceptKey, accept).getStatus()).isEqualTo(200);
+            assertThat(readJson(write(decide, admin, acceptKey, accept)).path("state").asString())
+                    .isEqualTo("accepted");
+            assertThat(readJson(write(decide, admin, startKey, start)).path("state").asString())
+                    .isEqualTo("processing");
+            assertThat(readJson(get(path, reporter)).path("decision_reason").asString())
+                    .isEqualTo("核对原件 accepted");
+            assertThat(
+                            jdbc.sql(
+                                            """
+                    SELECT count(*) FROM achievement a JOIN update_record r ON r.entity_id=a.id
+                      JOIN audit_log l ON l.id=r.audit_id JOIN index_task t ON t.update_id=r.id
+                    WHERE a.id=? AND a.record_version=2 AND r.to_version=2 AND t.action='upsert'
+                      AND a.title='Corrected Title' AND a.title_normalized='corrected title'
+                      AND l.operator_id IS NOT NULL
+                    """)
+                                    .param(work)
+                                    .query(Integer.class)
+                                    .single())
+                    .isEqualTo(1);
+            assertThat(
+                            jdbc.sql(
+                                            """
+                    SELECT count(*) FROM notification_event n JOIN audit_log l ON l.id=n.audit_id
+                    JOIN delivery_attempt d ON d.event_id=n.id
+                    WHERE n.status='accepted' AND n.target_id=l.object_id AND d.state='pending'
+                    """)
+                                    .query(Integer.class)
+                                    .single())
+                    .isEqualTo(1);
+            assertThat(write(other + "/decisions", admin, UUID.randomUUID(), stale).getStatus())
+                    .isEqualTo(409);
+            assertThat(readJson(get(other, admin)).path("state").asString())
+                    .isEqualTo("processing");
+            // 正式提交之后再模拟渠道故障。投递失败只增加重试记录。
+            try (var connection = database.openConnection(RoleDatabase.Role.WORKER);
+                    var workerContext = new AnnotationConfigApplicationContext()) {
+                connection.setAutoCommit(false);
+                var worker = JdbcClient.create(new SingleConnectionDataSource(connection, true));
+                workerContext.registerBean(JdbcClient.class, () -> worker);
+                workerContext.register(DeliveryConfiguration.class);
+                workerContext.refresh();
+                var queue = workerContext.getBean(DeliveryQueue.class);
+                for (int i = 0; i < 3; i++) {
+                    assertThat(queue.deliverNext((channel, message) -> DeliveryQueue.Result.FAILED))
+                            .isTrue();
+                }
+                connection.commit();
+            }
+            assertThat(
+                            jdbc.sql(
+                                            """
+                    SELECT count(*) FROM notification_event n JOIN delivery_attempt d ON d.event_id=n.id
+                    WHERE n.status='accepted' AND d.state='pending' AND d.attempt_no=2
+                    """)
+                                    .query(Integer.class)
+                                    .single())
+                    .isOne();
+            assertThat(readJson(get(path, reporter)).path("state").asString())
+                    .isEqualTo("accepted");
+            String rejected = submitCase(jdbc, reporter, "achievement", work, 2);
+            assertThat(
+                            write(
+                                            rejected + "/decisions",
+                                            admin,
+                                            UUID.randomUUID(),
+                                            decision("processing", 2))
+                                    .getStatus())
+                    .isEqualTo(200);
+            assertThat(
+                            write(
+                                            rejected + "/decisions",
+                                            admin,
+                                            UUID.randomUUID(),
+                                            decision("rejected", 2))
+                                    .getStatus())
+                    .isEqualTo(200);
+            assertThat(
+                            jdbc.sql("SELECT record_version FROM achievement WHERE id=?")
+                                    .param(work)
+                                    .query(Long.class)
+                                    .single())
+                    .isEqualTo(2);
+        }
+    }
+
+    private String submitCase(JdbcClient jdbc, Client user, String type, UUID target, long version)
+            throws Exception {
+        var response =
+                performWrite(
+                        user,
+                        UUID.randomUUID(),
+                        report(
+                                type,
+                                target,
+                                version,
+                                "metadata",
+                                "请核实原文",
+                                "https://example.org/source"));
+        assertThat(response.getStatus()).isEqualTo(201);
+        UUID receipt = UUID.fromString(readJson(response).path("receipt_no").asString());
+        return "/api/v1/corrections/"
+                + jdbc.sql("SELECT id FROM correction_request WHERE receipt_no=?")
+                        .param(receipt)
+                        .query(UUID.class)
+                        .single();
+    }
+
+    @Test
+    void t19RechecksAttributionAndNeverGrantsOwnershipFromAnAppealAlone(@TempDir Path storage)
+            throws Exception {
+        try (var database = new RoleDatabase();
+                var app = database.start(WebApplication.class, storage, RoleDatabase.Role.WEB)) {
+            var setup = prepareCase(database, app);
+            var jdbc = setup.jdbc();
+            var admin = setup.admin();
+            var reporter = setup.reporter();
+            var work = setup.work();
+            UUID person =
+                    jdbc.sql("INSERT INTO scholar(name,is_public) VALUES ('原姓名',true) RETURNING id")
+                            .query(UUID.class)
+                            .single();
+            UUID institution =
+                    jdbc.sql(
+                                    "INSERT INTO institution(name,is_public) VALUES ('原单位',true) RETURNING id")
+                            .query(UUID.class)
+                            .single();
+            UUID byline =
+                    jdbc.sql(
+                                    "INSERT INTO contribution(achievement_id,raw_name) VALUES (?,'旧署名') RETURNING id")
+                            .param(work)
+                            .query(UUID.class)
+                            .single();
+            String bylinePath = submitCase(jdbc, reporter, "contribution", byline, 1);
+            var changes =
+                    List.of(
+                            change("raw_name", "署名"),
+                            change("scholar_id", person.toString()),
+                            change("institution_id", institution.toString()));
+            assertThat(
+                            process(
+                                    admin,
+                                    bylinePath,
+                                    1,
+                                    Map.of(
+                                            "expected_version",
+                                            1,
+                                            "changes",
+                                            changes,
+                                            "reason",
+                                            "复核署名和机构")))
+                    .isEqualTo(200);
+            assertThat(
+                            jdbc.sql(
+                                            "SELECT scholar_id FROM contribution WHERE id=? AND confirmed AND raw_name='署名'")
+                                    .param(byline)
+                                    .query(UUID.class)
+                                    .single())
+                    .isEqualTo(person);
+            assertThat(
+                            jdbc.sql(
+                                            "SELECT institution_id FROM achievement_institution WHERE achievement_id=?")
+                                    .param(work)
+                                    .query(UUID.class)
+                                    .single())
+                    .isEqualTo(institution);
+            String personPath = submitCase(jdbc, reporter, "scholar", person, 1);
+            String orgPath = submitCase(jdbc, reporter, "institution", institution, 1);
+            assertThat(process(admin, personPath, 1, draft(1, "name", "新姓名"))).isEqualTo(200);
+            assertThat(process(admin, orgPath, 1, draft(1, "name", "新单位"))).isEqualTo(200);
+            assertThat(
+                            jdbc.sql("SELECT name FROM scholar WHERE id=? AND version=2")
+                                    .param(person)
+                                    .query(String.class)
+                                    .single())
+                    .isEqualTo("新姓名");
+            assertThat(
+                            jdbc.sql("SELECT name FROM institution WHERE id=? AND version=2")
+                                    .param(institution)
+                                    .query(String.class)
+                                    .single())
+                    .isEqualTo("新单位");
+            assertThat(
+                            jdbc.sql("SELECT record_version FROM achievement WHERE id=?")
+                                    .param(work)
+                                    .query(Long.class)
+                                    .single())
+                    .isEqualTo(4);
+            String workPath = submitCase(jdbc, reporter, "achievement", work, 4);
+            var fields =
+                    List.of(
+                            change("year", "2024"),
+                            change("doi", "10.1234/DOI"),
+                            change("visibility", "private"));
+            assertThat(
+                            process(
+                                    admin,
+                                    workPath,
+                                    4,
+                                    Map.of(
+                                            "expected_version",
+                                            4,
+                                            "changes",
+                                            fields,
+                                            "reason",
+                                            "核实论文信息")))
+                    .isEqualTo(200);
+            assertThat(
+                            jdbc.sql(
+                                            """
+                SELECT count(*) FROM achievement a JOIN paper p ON p.achievement_id=a.id
+                JOIN update_record r ON r.entity_id=a.id AND r.to_version=a.record_version
+                JOIN index_task i ON i.update_id=r.id WHERE a.id=? AND a.year=2024 AND a.record_version=5
+                    AND a.visibility='private' AND p.doi='10.1234/doi' AND i.action='remove'
+                """)
+                                    .param(work)
+                                    .query(Integer.class)
+                                    .single())
+                    .isOne();
+
+            UUID portal =
+                    jdbc.sql("INSERT INTO scholar_portal(scholar_id) VALUES (?) RETURNING id")
+                            .param(person)
+                            .query(UUID.class)
+                            .single();
+            var response =
+                    performWrite(
+                            reporter,
+                            UUID.randomUUID(),
+                            report(
+                                    "portal",
+                                    portal,
+                                    1,
+                                    "ownership",
+                                    "复核门户归属",
+                                    "https://example.org/proof"));
+            assertThat(response.getStatus()).isEqualTo(201);
+            var item =
+                    jdbc.sql("SELECT id,reporter_id FROM correction_request WHERE target_id=?")
+                            .param(portal)
+                            .query()
+                            .singleRow();
+            String path = "/api/v1/corrections/" + item.get("id");
+            assertThat(
+                            process(
+                                    admin,
+                                    path,
+                                    1,
+                                    draft(1, "owner_id", item.get("reporter_id").toString())))
+                    .isEqualTo(409);
+            assertThat(
+                            jdbc.sql("SELECT owner_id IS NULL FROM scholar_portal WHERE id=?")
+                                    .param(portal)
+                                    .query(Boolean.class)
+                                    .single())
+                    .isTrue();
+            assertThat(readJson(get(path, admin)).path("state").asString()).isEqualTo("processing");
+        }
+    }
+
+    private int process(Client admin, String path, long version, Map<String, Object> proposal)
+            throws Exception {
+        assertThat(
+                        write(
+                                        path + "/decisions",
+                                        admin,
+                                        UUID.randomUUID(),
+                                        decision("processing", version))
+                                .getStatus())
+                .isEqualTo(200);
+        var saved = write(path + "/revisions", admin, UUID.randomUUID(), proposal);
+        assertThat(saved.getStatus()).isEqualTo(201);
+        var accept = decision("accepted", version);
+        accept.put("resolution_ref", readJson(saved).path("resolution_ref").asString());
+        return write(path + "/decisions", admin, UUID.randomUUID(), accept).getStatus();
+    }
+
+    private Map<String, Object> change(String property, String value) {
+        return Map.of(
+                "property",
+                property,
+                "new_value",
+                value,
+                "evidence_url",
+                "https://example.org/source");
+    }
+
+    private Map<String, Object> decision(String state, long version) {
+        Map<String, Object> body = new java.util.HashMap<>();
+        body.put("expected_state", state.equals("processing") ? "submitted" : "processing");
+        body.put("expected_version", version);
+        body.put("decision", state);
+        body.put("reason", "核对原件 " + state);
+        return body;
+    }
+
+    private Map<String, Object> draft(long version, String property, String value) {
+        return Map.of(
+                "expected_version",
+                version,
+                "reason",
+                "由原件核实",
+                "changes",
+                List.of(change(property, value)));
+    }
+
     private MockHttpServletResponse performWrite(Client session, UUID key, Map<String, Object> body)
             throws Exception {
+        return write("/api/v1/corrections", session, key, body);
+    }
+
+    private MockHttpServletResponse write(
+            String path, Client session, UUID key, Map<String, Object> body) throws Exception {
         return mvc.perform(
-                        post(BASE + "/api/v1/corrections")
+                        post(BASE + path)
                                 .secure(true)
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .header("Origin", ORIGIN)

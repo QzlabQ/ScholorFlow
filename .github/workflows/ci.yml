@@ -61,14 +61,10 @@ jobs:
       - name: Select frontend and API changes
         id: scope
         if: github.event_name == 'pull_request'
-        run: |
-          # PR 合并提交的第一父提交是目标分支。无法比较时仍运行检查。
-          if git diff --quiet HEAD^1 HEAD -- frontend/ docs/构件设计/接口设计/openapi.yaml .github/workflows/; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          fi
+        run: python scripts/workflow_scope.py frontend
 
       - name: Set up Node.js
-        if: steps.scope.outputs.skip != 'true'
+        if: steps.scope.outputs.run != 'false'
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version-file: frontend/.nvmrc
@@ -76,11 +72,16 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install locked dependencies and check frontend
-        if: steps.scope.outputs.skip != 'true'
+        if: steps.scope.outputs.run != 'false'
         working-directory: frontend
         run: |
+          npm install --global npm@11.21.3
           npm ci --engine-strict
           npm run check
+
+      - name: Explain frontend selection
+        if: always()
+        run: echo "frontend-checks：${{ steps.scope.outputs.reason || '主分支或手动触发，运行全部常规检查' }}" >> "$GITHUB_STEP_SUMMARY"
 
   backend-checks:
     name: backend-checks
@@ -95,14 +96,10 @@ jobs:
       - name: Select backend and contract changes
         id: scope
         if: github.event_name == 'pull_request'
-        run: |
-          if git diff --quiet HEAD^1 HEAD -- backend/ scripts/ tests/ deploy/local/ .github/workflows/ \
-            docs/构件设计/数据库设计/ docs/构件设计/接口设计/ docs/构件设计/数据处理与查询/; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          fi
+        run: python scripts/workflow_scope.py backend
 
       - name: Set up JDK
-        if: steps.scope.outputs.skip != 'true'
+        if: steps.scope.outputs.run != 'false'
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
@@ -111,13 +108,13 @@ jobs:
           cache-dependency-path: backend/**/pom.xml
 
       - name: Set up Python
-        if: steps.scope.outputs.skip != 'true'
+        if: steps.scope.outputs.run != 'false'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.11.9"
 
       - name: Prepare PostgreSQL 16 tools and check test scripts
-        if: steps.scope.outputs.skip != 'true'
+        if: steps.scope.outputs.run != 'false'
         working-directory: scripts
         run: |
           if [[ ! -x /usr/lib/postgresql/16/bin/initdb ]]; then
@@ -129,7 +126,7 @@ jobs:
           python -m unittest -v test_migrate test_backend_coverage test_dev_env test_dev_runtime
 
       - name: Check formatting, compile and run JUnit and integration tests
-        if: steps.scope.outputs.skip != 'true'
+        if: steps.scope.outputs.run != 'false'
         working-directory: backend
         run: |
           ./mvnw -B -ntp -fae clean verify
@@ -137,19 +134,19 @@ jobs:
           ./mvnw -B -ntp -Djacoco.dataFile="$PWD/target/jacoco.exec" jacoco:report
 
       - name: Check module coverage
-        if: steps.scope.outputs.skip != 'true'
+        if: steps.scope.outputs.run != 'false'
         run: python scripts/check_backend_coverage.py >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check migrations, transactions and concurrent decisions
-        if: steps.scope.outputs.skip != 'true'
+        if: steps.scope.outputs.run != 'false'
         run: python scripts/check_migrations.py
 
       - name: Check search on a disposable Elasticsearch node
-        if: steps.scope.outputs.skip != 'true'
+        if: steps.scope.outputs.run != 'false'
         run: python tests/integration/test_local_search.py -v
 
       - name: Save module coverage reports
-        if: always() && steps.scope.outputs.skip != 'true'
+        if: always() && steps.scope.outputs.run != 'false'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: backend-coverage
@@ -158,3 +155,73 @@ jobs:
             backend/scholar-*/target/site/jacoco/
           if-no-files-found: error
           retention-days: 14
+
+      - name: Explain backend selection
+        if: always()
+        run: echo "backend-checks：${{ steps.scope.outputs.reason || '主分支或手动触发，运行全部常规检查' }}" >> "$GITHUB_STEP_SUMMARY"
+
+  browser-checks:
+    name: browser-checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PLAYWRIGHT_HTTPS: '1'
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 2
+
+      - name: Select browser changes
+        id: scope
+        if: github.event_name == 'pull_request'
+        run: python scripts/workflow_scope.py browser
+
+      - name: Set up Node.js
+        if: steps.scope.outputs.run != 'false'
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install browser test dependencies
+        if: steps.scope.outputs.run != 'false'
+        working-directory: frontend
+        run: |
+          npm install --global npm@11.21.3
+          npm ci --engine-strict
+          npm exec -- playwright install --with-deps chromium
+
+      - name: Prepare isolated browser certificate
+        run: |
+          mkdir -p .local/https
+          openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 \
+            -keyout .local/https/localhost-key.pem -out .local/https/localhost.pem \
+            -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1'
+          chmod 600 .local/https/localhost-key.pem
+
+      - name: Run Chromium flows
+        if: steps.scope.outputs.run != 'false'
+        working-directory: frontend
+        run: npm exec -- playwright test --project chromium
+
+      - name: Run fixed statistics sample
+        if: steps.scope.outputs.run != 'false'
+        working-directory: frontend
+        env:
+          VITE_API_MOCK: success
+        run: npm exec -- playwright test --project chromium --grep E2E-08
+
+      - name: Save browser diagnostics
+        if: failure() && steps.scope.outputs.run != 'false'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ci-browser-diagnostics
+          path: frontend/test-results/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Explain browser selection
+        if: always()
+        run: echo "browser-checks：${{ steps.scope.outputs.reason || '主分支或手动触发，运行全部常规检查' }}" >> "$GITHUB_STEP_SUMMARY"

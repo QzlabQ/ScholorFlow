@@ -50,8 +50,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertRegex(setup["uses"], r"^actions/setup-node@[0-9a-f]{40}$")
         self.assertEqual(setup["with"]["node-version-file"], "frontend/.nvmrc")
         scope = next(step for step in steps if step.get("id") == "scope")
-        self.assertIn("docs/构件设计/接口设计/openapi.yaml", scope["run"])
-        self.assertIn("frontend/", scope["run"])
+        self.assertEqual(scope["run"], "python scripts/workflow_scope.py frontend")
         commands = "\n".join(step["run"] for step in steps if step.get("working-directory") == "frontend")
         self.assertLess(commands.index("npm ci"), commands.index("npm run check"))
 
@@ -119,8 +118,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(setup["with"]["distribution"], "temurin")
         self.assertEqual(setup["with"]["java-version"], "21")
         scope = next(step for step in steps if step.get("id") == "scope")
-        for path in ("backend/", "scripts/", "tests/", "docs/构件设计/数据库设计/", ".github/workflows/"):
-            self.assertIn(path, scope["run"])
+        self.assertEqual(scope["run"], "python scripts/workflow_scope.py backend")
         commands = "\n".join(step.get("run", "") for step in steps)
         order = ["clean verify", "jacoco:merge", "jacoco:report", "scripts/check_backend_coverage.py"]
         positions = [commands.index(command) for command in order]
@@ -140,6 +138,36 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("--redact=100", workflow)
         self.assertIn("--report-format sarif", workflow)
         self.assertIn("actions/upload-artifact", workflow)
+
+    def test_regression_has_schedule_full_entry_and_four_browser_projects(self):
+        import yaml
+
+        workflow = yaml.safe_load((WORKFLOWS / "regression.yml").read_text(encoding="utf-8"))
+        self.assertEqual(workflow["on"]["schedule"], [{"cron": "0 18 * * *"}])
+        self.assertIn("workflow_dispatch", workflow["on"])
+        full_steps = workflow["jobs"]["full-regression"]["steps"]
+        self.assertTrue(any("python scripts/dev_env.py test all" in step.get("run", "")
+                            for step in full_steps))
+        self.assertTrue(any(step.get("if") == "always()" and
+                            step.get("with", {}).get("if-no-files-found") == "error"
+                            for step in full_steps))
+        browser = workflow["jobs"]["browser-regression"]
+        self.assertEqual(browser["strategy"]["matrix"]["project"],
+                         ["chromium", "firefox", "webkit", "mobile-chromium"])
+        commands = "\n".join(step.get("run", "") for step in browser["steps"])
+        self.assertIn("playwright install --with-deps", commands)
+        self.assertIn("--project", commands)
+
+    def test_security_schedules_pinned_dependency_checks(self):
+        import yaml
+
+        workflow = yaml.safe_load((WORKFLOWS / "security.yml").read_text(encoding="utf-8"))
+        self.assertEqual(workflow["on"]["schedule"], [{"cron": "0 18 * * *"}])
+        audit = workflow["jobs"]["dependency-audit"]
+        commands = "\n".join(step.get("run", "") for step in audit["steps"])
+        self.assertIn("npm audit --audit-level=high", commands)
+        self.assertIn("dependency-check-maven:13.0.0:aggregate", commands)
+        self.assertIn("-DfailBuildOnCVSS=7", commands)
 
     def test_damaged_design_copy_fails(self):
         with tempfile.TemporaryDirectory() as directory:

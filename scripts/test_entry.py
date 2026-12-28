@@ -69,7 +69,8 @@ def steps(command: str, kind: str | None = None) -> list[tuple[str, list[str], P
         ("backend-integration", [_maven(), "-B", "-ntp", "-fae", "verify"], BACKEND),
         ("search", [python, "tests/integration/test_local_search.py", "-v"], ROOT),
     ]
-    e2e_command = [npm, "exec", "--", "playwright", "test", "--config", "playwright.config.ts"]
+    e2e_command = [npm, "exec", "--", "playwright", "test", "--config", "playwright.config.ts",
+                   "--project", "chromium"]
     e2e = [
         ("chromium", e2e_command, FRONTEND),
         ("chromium-mock", [*e2e_command, "--grep", "E2E-08"], FRONTEND),

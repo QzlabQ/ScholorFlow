@@ -1,0 +1,151 @@
+name: Regression
+
+'on':
+  schedule:
+    - cron: '0 18 * * *' # 北京时间次日 02:00
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: regression-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  full-regression:
+    name: full-regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+      PLAYWRIGHT_HTTPS: '1'
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.11.9'
+
+      - name: Set up JDK
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/**/pom.xml
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install fixed toolchain and browser
+        run: |
+          npm install --global npm@11.21.3
+          python -m pip install --requirement docs/构件设计/接口设计/requirements.txt psycopg2-binary==2.9.11
+          if [[ ! -x /usr/lib/postgresql/16/bin/initdb ]]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-16 postgresql-client-16
+          fi
+          echo '/usr/lib/postgresql/16/bin' >> "$GITHUB_PATH"
+          cd frontend
+          npm ci --engine-strict
+          npm exec -- playwright install --with-deps chromium
+
+      - name: Prepare isolated browser certificate
+        run: |
+          mkdir -p .local/https
+          openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 \
+            -keyout .local/https/localhost-key.pem -out .local/https/localhost.pem \
+            -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1'
+          chmod 600 .local/https/localhost-key.pem
+
+      - name: Run full local test entry
+        run: python scripts/dev_env.py test all
+
+      - name: Summarize test steps
+        if: always()
+        run: python scripts/workflow_report.py .local/test-runs >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save regression and coverage reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: full-regression-reports
+          path: |
+            .local/test-runs/*.json
+            frontend/coverage/
+            frontend/test-results/
+            backend/target/coverage.md
+            backend/scholar-*/target/site/jacoco/
+          if-no-files-found: error
+          retention-days: 14
+
+  browser-regression:
+    name: browser-${{ matrix.project }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PLAYWRIGHT_HTTPS: '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [chromium, firefox, webkit, mobile-chromium]
+        include:
+          - project: chromium
+            browser: chromium
+          - project: firefox
+            browser: firefox
+          - project: webkit
+            browser: webkit
+          - project: mobile-chromium
+            browser: chromium
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install browser dependencies
+        working-directory: frontend
+        run: |
+          npm install --global npm@11.21.3
+          npm ci --engine-strict
+          npm exec -- playwright install --with-deps '${{ matrix.browser }}'
+
+      - name: Prepare isolated browser certificate
+        run: |
+          mkdir -p .local/https
+          openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 \
+            -keyout .local/https/localhost-key.pem -out .local/https/localhost.pem \
+            -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1'
+          chmod 600 .local/https/localhost-key.pem
+
+      - name: Run browser flows
+        working-directory: frontend
+        run: npm exec -- playwright test --project '${{ matrix.project }}'
+
+      - name: Run fixed statistics sample
+        working-directory: frontend
+        env:
+          VITE_API_MOCK: success
+        run: npm exec -- playwright test --project '${{ matrix.project }}' --grep E2E-08
+
+      - name: Save browser failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: browser-${{ matrix.project }}-diagnostics
+          path: frontend/test-results/
+          if-no-files-found: error
+          retention-days: 14

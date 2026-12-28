@@ -6,6 +6,8 @@ name: Security
     branches:
       - main
   workflow_dispatch:
+  schedule:
+    - cron: '0 18 * * *' # 北京时间次日 02:00
 
 permissions:
   contents: read
@@ -70,4 +72,55 @@ jobs:
           name: gitleaks-sarif
           path: security-reports/gitleaks.sarif
           if-no-files-found: ignore
+          retention-days: 14
+
+  dependency-audit:
+    name: dependency-audit
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Set up JDK
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/**/pom.xml
+
+      - name: Check npm lockfile dependencies
+        working-directory: frontend
+        run: |
+          npm install --global npm@11.21.3
+          mkdir -p ../security-reports
+          npm audit --audit-level=high --json > ../security-reports/npm-audit.json
+
+      - name: Check Maven dependencies
+        if: success() || failure()
+        working-directory: backend
+        run: |
+          ./mvnw -B -ntp org.owasp:dependency-check-maven:13.0.0:aggregate \
+            -DfailBuildOnCVSS=7 -Dformat=JSON -DfailOnError=true
+          cp target/dependency-check-report.json ../security-reports/maven-dependency-check.json
+
+      - name: Save dependency reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dependency-audit-reports
+          path: |
+            security-reports/npm-audit.json
+            security-reports/maven-dependency-check.json
+            backend/target/dependency-check-report.json
+          if-no-files-found: error
           retention-days: 14

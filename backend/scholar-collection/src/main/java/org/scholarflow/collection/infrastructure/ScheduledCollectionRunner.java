@@ -552,7 +552,7 @@ public final class ScheduledCollectionRunner implements CollectionRunner {
                             System.Logger.Level.WARNING,
                             "Stopping OpenAlex cursor pagination for task {0} because API key is absent",
                             lease.taskId());
-                    return;
+                    throw new CollectionFailure(new Failure(FailureKind.AUTHENTICATION, null));
                 }
                 URI requestUri;
                 try {
@@ -580,13 +580,6 @@ public final class ScheduledCollectionRunner implements CollectionRunner {
                     throw new CollectionFailure(new Failure(FailureKind.SCHEMA_INVALID, null));
                 }
                 String nextCursor = page.nextCursor().orElse(null);
-                if (nextCursor != null && openAlexApiKey.isBlank()) {
-                    LOG.log(
-                            System.Logger.Level.WARNING,
-                            "Stopping OpenAlex pagination after first page for task {0} because API key is absent",
-                            lease.taskId());
-                    nextCursor = null;
-                }
                 String nextPos =
                         nextCursor != null
                                 ? (multiChunk ? chunkIndex + ":" + nextCursor : nextCursor)
@@ -606,6 +599,13 @@ public final class ScheduledCollectionRunner implements CollectionRunner {
                                 new Batch(lease, batchId, batchNo, startPosition, nextPos, rows));
                 startPosition = committed.next();
                 batchNo = committed.number() + 1;
+                if (nextCursor != null && openAlexApiKey.isBlank()) {
+                    LOG.log(
+                            System.Logger.Level.WARNING,
+                            "Stopping OpenAlex pagination after first page for task {0} because API key is absent",
+                            lease.taskId());
+                    throw new CollectionFailure(new Failure(FailureKind.AUTHENTICATION, null));
+                }
                 if (nextCursor == null) break;
                 cursor = nextCursor;
             }

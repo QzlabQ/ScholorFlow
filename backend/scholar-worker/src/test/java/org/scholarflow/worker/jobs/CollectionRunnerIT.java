@@ -445,6 +445,70 @@ class CollectionRunnerIT {
                 .isEqualTo(1);
     }
 
+    @Test
+    void openAlexWithoutKeyPreservesCheckpointAndStopsInsteadOfAdvancingIncremental() {
+        UUID sourceId = createSource("D01 OpenAlex 作品", "https://api.openalex.org/works", "CC0");
+        var requested = new ArrayList<URI>();
+        var runner =
+                new ScheduledCollectionRunner(
+                        db,
+                        (lease, uri, headers) -> {
+                            requested.add(uri);
+                            if (requested.size() == 1) {
+                                return ok(
+                                        """
+                                        {"meta":{"next_cursor":"c2"},"results":[
+                                          {"id":"https://openalex.org/W10","title":"Page One","publication_year":2024,"authorships":[{"author":{"display_name":"林甲"}}]}
+                                        ]}""");
+                            }
+                            return ok("{\"meta\":{\"next_cursor\":null},\"results\":[]}");
+                        },
+                        commits,
+                        storage,
+                        cleaner,
+                        openAlex,
+                        crossref,
+                        indexSync,
+                        "",
+                        Clock.systemUTC());
+
+        UUID incomplete =
+                enqueueTask(
+                        sourceId,
+                        "inc-no-key",
+                        "incremental",
+                        "{\"year_from\":2024,\"updated_since\":\"2026-12-20T00:00:00Z\",\"cutoff\":\"2026-12-22T10:00:00Z\"}",
+                        null,
+                        null);
+        runOnce(runner, incomplete);
+        var incompleteSummary = queries.getTask(incomplete).orElseThrow();
+        assertThat(incompleteSummary.summary().state()).isEqualTo("stopped");
+        assertThat(incompleteSummary.summary().counts().acceptedCount()).isEqualTo(1);
+        assertThat(incompleteSummary.lastError().code()).isEqualTo("SOURCE_NOT_APPROVED");
+        assertThat(
+                        db.sql("SELECT checkpoint FROM collection_task WHERE id = ?")
+                                .param(incomplete)
+                                .query(String.class)
+                                .single())
+                .isEqualTo("c2");
+
+        // 未完成任务不得作为上次成功截止时间；无下一页时可正常完成
+        UUID singlePage =
+                enqueueTask(
+                        sourceId,
+                        "inc-single-page",
+                        "incremental",
+                        "{\"year_from\":2024,\"updated_since\":\"2026-12-25T00:00:00Z\",\"cutoff\":\"2026-12-26T08:00:00Z\"}",
+                        null,
+                        null);
+        runOnce(runner, singlePage);
+        assertThat(requested.getLast().toString())
+                .contains("from_updated_date%3A2026-12-25")
+                .contains("to_updated_date%3A2026-12-26");
+        assertThat(queries.getTask(singlePage).orElseThrow().summary().state())
+                .isEqualTo("success");
+    }
+
     private void adoptRevision(
             UUID achievementId, String title, UUID recordId, boolean linkNewSource) {
         if (linkNewSource) {

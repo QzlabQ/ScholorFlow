@@ -124,7 +124,7 @@ class ScheduledCollectionRunnerTest {
     }
 
     @Test
-    void openAlexStopsAfterFirstPageWhenApiKeyIsAbsent() throws Exception {
+    void openAlexPreservesNextCursorAndFailsAuthenticationWhenApiKeyIsAbsent() throws Exception {
         var requests = new ArrayList<URI>();
         var batches = new ArrayList<Batch>();
         var jdbc =
@@ -160,11 +160,90 @@ class ScheduledCollectionRunnerTest {
                         TaskIndexSync.noop(),
                         "",
                         CLOCK);
-        runner.run(lease, () -> true);
+        assertThatThrownBy(() -> runner.run(lease, () -> true))
+                .isInstanceOfSatisfying(
+                        CollectionFailure.class,
+                        err ->
+                                assertThat(err.failure().kind())
+                                        .isEqualTo(FailureKind.AUTHENTICATION));
 
         assertThat(requests).hasSize(1);
         assertThat(batches).hasSize(1);
+        assertThat(batches.getFirst().next()).isEqualTo("cursor-2");
+
+        // 已保存游标进度续跑但仍缺少密钥时，同样应报 AUTHENTICATION，不直接记为成功
+        var resumedRequests = new ArrayList<URI>();
+        var resumedRunner =
+                new ScheduledCollectionRunner(
+                        jdbc,
+                        (l, uri, headers) -> {
+                            resumedRequests.add(uri);
+                            return ok("{}");
+                        },
+                        recordingCommits(
+                                new ArrayList<>(),
+                                Optional.of(new Committed(UUID.randomUUID(), 1, "cursor-2"))),
+                        storage,
+                        cleaner,
+                        openAlex,
+                        crossref,
+                        TaskIndexSync.noop(),
+                        "",
+                        CLOCK);
+        assertThatThrownBy(() -> resumedRunner.run(lease, () -> true))
+                .isInstanceOfSatisfying(
+                        CollectionFailure.class,
+                        err ->
+                                assertThat(err.failure().kind())
+                                        .isEqualTo(FailureKind.AUTHENTICATION));
+        assertThat(resumedRequests).isEmpty();
+    }
+
+    @Test
+    void openAlexCompletesNormallyWithoutApiKeyWhenNoNextPage() throws Exception {
+        var requests = new ArrayList<URI>();
+        var batches = new ArrayList<Batch>();
+        var jdbc =
+                mockTaskJdbc(
+                        "full",
+                        "{\"year_from\":2024}",
+                        null,
+                        "D01 OpenAlex 作品",
+                        "https://api.openalex.org/works",
+                        "CC0",
+                        true);
+        var commits = recordingCommits(batches, Optional.empty());
+        var sync = mock(TaskIndexSync.class);
+
+        ScheduledCollectionRunner.SourceTransport transport =
+                (l, uri, headers) -> {
+                    requests.add(uri);
+                    return ok(
+                            """
+                            {"meta":{"next_cursor":null},"results":[
+                              {"id":"W1","title":"Paper One","publication_year":2024}
+                            ]}""");
+                };
+
+        var runner =
+                new ScheduledCollectionRunner(
+                        jdbc,
+                        transport,
+                        commits,
+                        storage,
+                        cleaner,
+                        openAlex,
+                        crossref,
+                        sync,
+                        "",
+                        CLOCK);
+        runner.run(lease, () -> true);
+
+        assertThat(requests).hasSize(1);
+        assertThat(requests.getFirst().toString()).doesNotContain("api_key");
+        assertThat(batches).hasSize(1);
         assertThat(batches.getFirst().next()).isNull();
+        verify(sync).syncPending(any(), any());
     }
 
     @Test

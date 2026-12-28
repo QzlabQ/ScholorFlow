@@ -136,7 +136,7 @@ final class ApiFilter extends OncePerRequestFilter {
                         || path.equals("/api/v1/accounts/me/password"))) {
             throw new ApiFailure(UNAUTHENTICATED, "需要登录");
         }
-        if (authenticated.isEmpty() && path.matches("/api/v1/claims(/[^/]+)?"))
+        if (authenticated.isEmpty() && path.matches("/api/v1/claims(/.*)?"))
             throw new ApiFailure(UNAUTHENTICATED, "请先登录");
         if (method.equals("GET")
                 && Set.of("/api/v1/search", "/api/v1/suggestions").contains(path)) {

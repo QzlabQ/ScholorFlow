@@ -175,4 +175,41 @@ final class ClaimQueries {
             steps.add(new Step(claim.state(), updated, reason));
         return List.copyOf(steps);
     }
+
+    Material submission(UUID actor, boolean reviewer, UUID id, int materialVersion) {
+        return jdbc.sql(
+                        """
+                        SELECT m.application_id,m.material_version,m.statement,
+                               m.orcid,m.institution_url,m.doi,m.submitted_at,
+                               ARRAY(SELECT a.attachment_id FROM submission_attachment a
+                                 WHERE a.application_id=m.application_id AND a.material_version=m.material_version
+                                 ORDER BY a.position_no) AS attachments
+                        FROM claim_submission m
+                        JOIN claim_application c ON c.id=m.application_id
+                        WHERE m.application_id=:id AND m.material_version=:materialVersion
+                          AND (c.applicant_id=:actor OR (:reviewer AND c.applicant_id<>:actor
+                            AND c.state IN ('submitted','verifying','reviewing','approved','rejected')))
+                        """)
+                .param("actor", actor)
+                .param("reviewer", reviewer)
+                .param("id", id)
+                .param("materialVersion", materialVersion)
+                .query(
+                        (rs, n) -> {
+                            var attachments =
+                                    List.of((UUID[]) rs.getArray("attachments").getArray());
+                            return new Material(
+                                    rs.getObject("application_id", UUID.class),
+                                    rs.getInt("material_version"),
+                                    rs.getString("statement"),
+                                    new Evidence(
+                                            rs.getString("orcid"),
+                                            rs.getString("institution_url"),
+                                            rs.getString("doi"),
+                                            attachments.isEmpty() ? null : attachments),
+                                    rs.getTimestamp("submitted_at").toInstant());
+                        })
+                .optional()
+                .orElseThrow(ClaimQueries::missing);
+    }
 }

@@ -141,6 +141,49 @@ final class ClaimController {
         return claims.getClaim(actor(request), id(applicationId));
     }
 
+    @PostMapping("/{applicationId}/submissions")
+    ResponseEntity<Receipt> submitClaim(
+            @PathVariable String applicationId,
+            @RequestBody @Valid Submit input,
+            @RequestHeader("Idempotency-Key") UUID key,
+            HttpServletRequest request) {
+        Evidence evidence = input.evidence().value();
+        if (evidence.orcid() == null && evidence.institutionUrl() == null) throw invalid();
+        var receipt =
+                writes.submitClaim(
+                        call(request, key),
+                        id(applicationId),
+                        input.expectedVersion(),
+                        input.expectedDraftVersion(),
+                        new Submission(input.statement(), evidence, input.consent()));
+        return ResponseEntity.created(
+                        URI.create(
+                                "/api/v1/claims/"
+                                        + receipt.applicationId()
+                                        + "/submissions/"
+                                        + receipt.materialVersion()))
+                .body(receipt);
+    }
+
+    @GetMapping("/{applicationId}/submissions/{materialVersion}")
+    Material getSubmission(
+            @PathVariable String applicationId,
+            @PathVariable String materialVersion,
+            HttpServletRequest request) {
+        if (!request.getParameterMap().isEmpty()) throw invalid();
+        return claims.getSubmission(
+                actor(request), id(applicationId), positiveInt(materialVersion));
+    }
+
+    @PostMapping("/{applicationId}/withdrawals")
+    Receipt withdraw(
+            @PathVariable String applicationId,
+            @RequestBody @Valid VersionCheck input,
+            @RequestHeader("Idempotency-Key") UUID key,
+            HttpServletRequest request) {
+        return writes.withdraw(call(request, key), id(applicationId), input.expectedVersion());
+    }
+
     private static Actor actor(HttpServletRequest request) {
         if (request.getAttribute(AuthenticatedSession.class.getName())
                 instanceof AuthenticatedSession session)
@@ -162,6 +205,16 @@ final class ClaimController {
             if (value > 0) return value;
         } catch (NumberFormatException ignored) {
             // 与超出范围的页码使用相同提示。
+        }
+        throw invalid();
+    }
+
+    private static int positiveInt(String text) {
+        try {
+            int value = Integer.parseInt(text);
+            if (value > 0) return value;
+        } catch (NumberFormatException ignored) {
+            // 与超出范围的材料版本使用相同提示。
         }
         throw invalid();
     }
@@ -198,6 +251,23 @@ final class ClaimController {
             return "Edit[redacted]";
         }
     }
+
+    record Submit(
+            @NotNull @Positive Long expectedVersion,
+            @NotNull @PositiveOrZero Long expectedDraftVersion,
+            @NotNull
+                    @CodePointLength(min = 1, max = 2000)
+                    @Pattern(regexp = "[^\\x00]*\\S[^\\x00]*")
+                    String statement,
+            @NotNull @Valid Proof evidence,
+            @NotNull @AssertTrue Boolean consent) {
+        @Override
+        public String toString() {
+            return "Submit[redacted]";
+        }
+    }
+
+    record VersionCheck(@NotNull @Positive Long expectedVersion) {}
 
     static final class Proof {
         @JsonSetter(nulls = Nulls.FAIL)

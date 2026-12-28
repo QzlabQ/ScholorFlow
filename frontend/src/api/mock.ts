@@ -1,5 +1,6 @@
 import { isProfileEdit } from 'virtual:api-responses'
 import type { components } from './generated/schema'
+import { mockStatistics } from './mockStatistics'
 
 export type MockScenario = 'success' | 'expired' | 'conflict' | 'unavailable'
 type Schema = components['schemas']
@@ -9,6 +10,8 @@ type Payload =
   | Schema['AccountResult']
   | Schema['SearchPage']
   | Schema['Suggestions']
+  | Schema['Statistics']
+  | Schema['Ranking']
   | Schema['WorkDetail']
   | Schema['ScholarDetail']
   | Schema['InstitutionDetail']
@@ -246,6 +249,9 @@ export function createMockFetch(scenario: MockScenario): typeof fetch {
         code: 'SERVICE_UNAVAILABLE',
         message: '服务暂不可用，请稍后重试',
       })
+    }
+    if (route === 'GET /api/v1/statistics' || route === 'GET /api/v1/statistics/institutions') {
+      return respond(200, { ...meta, ...mockStatistics(url, works) })
     }
     if (route === 'GET /api/v1/suggestions') {
       const needle = (url.searchParams.get('q') ?? '').toLocaleLowerCase('zh-CN')

@@ -205,13 +205,21 @@ function ItemEditor({ owner, id, initial, close, done }: EditorProps & { initial
   const [text, edit] = useState(initial?.display_text ?? '')
   const [hidden, hide] = useState(initial?.visibility === 'private')
   const [review, show] = useState(false)
-  const save = useSave<Item>(owner, done, async () => {
+  const save = useSave<Item>(owner, done, async (uncertain) => {
     const latest = await findItem(owner, id)
+    if (
+      uncertain &&
+      latest?.version === base?.version &&
+      latest?.display_text === base?.display_text &&
+      latest?.visibility === base?.visibility
+    )
+      return true
     if (!latest) throw new Error('展示项已不可用')
     if (text === (base?.display_text ?? '')) edit(latest.display_text)
     if (base && hidden === (base.visibility === 'private')) hide(latest.visibility === 'private')
     update(latest)
     show(true)
+    return false
   })
   function submit() {
     const request = owner.api.prepare('put', '/portals/{portal_id}/items/{achievement_id}', {
@@ -235,7 +243,7 @@ function ItemEditor({ owner, id, initial, close, done }: EditorProps & { initial
       <p className="text-sm text-muted wrap-anywhere">
         {id} · {base ? '展示版本 ' + base.version : '首次添加展示项'}
       </p>
-      <fieldset className="grid gap-4" disabled={save.busy || !!save.retry}>
+      <fieldset className="grid gap-4" disabled={save.busy || !!save.retry || !!save.recheck}>
         <label className="grid gap-2">
           代表作展示说明
           <textarea
@@ -276,6 +284,11 @@ function ItemEditor({ owner, id, initial, close, done }: EditorProps & { initial
         </p>
       )}
       <div className="flex gap-3">
+        {save.recheck && (
+          <Button disabled={save.busy} onClick={save.recheck}>
+            重新核对
+          </Button>
+        )}
         {save.retry && (
           <Button disabled={save.busy} onClick={save.retry}>
             重试原请求

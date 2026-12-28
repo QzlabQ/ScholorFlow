@@ -48,14 +48,15 @@ function open(works = false, scenario = 'normal') {
       )
     }
     if (init?.method === 'GET') {
+      if (scenario === 'offline' && writes.length) throw new TypeError()
       if (url.endsWith('/settings')) return reply(settings)
-      const items = scenario === 'new' && !writes.length ? [] : [item]
+      const items = scenario.startsWith('new') && !writes.length ? [] : [item]
       return reply({ items, total: items.length, page: 1, page_size: 10, has_next: false })
     }
     const body = JSON.parse(String(init?.body))
     writes.push({ url, body, key: headers.get('Idempotency-Key') })
     if (scenario === 'denied') return reply({ code: 'FORBIDDEN', message: '已失效' }, 403)
-    if (scenario === 'network' && writes.length === 1) throw new TypeError()
+    if (['network', 'offline'].includes(scenario) && writes.length === 1) throw new TypeError()
     if (scenario === 'conflict' && writes.length === 1) {
       settings.version++
       settings.field_policy.show_orcid = true
@@ -67,6 +68,7 @@ function open(works = false, scenario = 'normal') {
       settings.version++
       settings.display_text = body.display_text ?? settings.display_text
       settings.field_policy = body.field_policy ?? settings.field_policy
+      if (scenario === 'applied') throw new TypeError()
       return reply(settings)
     }
     item = {
@@ -75,6 +77,7 @@ function open(works = false, scenario = 'normal') {
       visibility: body.visibility,
       version: body.expected_version + 1,
     }
+    if (scenario.endsWith('applied')) throw new TypeError()
     return reply({ item })
   })
   render(
@@ -175,4 +178,37 @@ it('响应丢失后显式重试保持请求键与内容', async () => {
   await screen.findByText('已保存到本人门户。')
   expect(writes[0]?.key).toBeTruthy()
   expect(writes[1]).toEqual(writes[0])
+})
+it('设置已生效但回执丢失时显示实际版本', async () => {
+  const writes = open(false, 'applied')
+  await fill('个人介绍', '新版简介')
+  click('保存设置')
+  await screen.findByText(/当前服务器内容.*新版简介/)
+  expect(screen.queryByText('重试原请求')).toBeNull()
+  expect(writes).toHaveLength(1)
+})
+it('隐藏已生效后核对实际可见性', async () => {
+  open(true, 'applied')
+  fireEvent.click(await screen.findByText('编辑展示'))
+  fireEvent.click(await screen.findByLabelText('仅从本人主页隐藏'))
+  click('保存并隐藏')
+  await screen.findByText(/最新展示项.*隐藏/)
+  expect(screen.queryByText('重试原请求')).toBeNull()
+})
+it('首次添加回执丢失后按成果编号核对', async () => {
+  open(true, 'new-applied')
+  await fill('成果编号', work)
+  click('核对代表作')
+  await fill('代表作展示说明', '新成果')
+  click('保存展示项')
+  await screen.findByText(/最新展示项.*新成果/)
+  expect(screen.queryByText('重试原请求')).toBeNull()
+})
+it('无法核对时禁止保存和重放', async () => {
+  open(false, 'offline')
+  await fill('个人介绍', '离线')
+  click('保存设置')
+  await screen.findByText('重新核对')
+  expect(screen.queryByText('重试原请求')).toBeNull()
+  expect(screen.getByText('保存设置').closest('fieldset')?.disabled).toBe(true)
 })

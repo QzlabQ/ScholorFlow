@@ -75,8 +75,16 @@ function SettingsForm({
       show(false)
       refresh()
     },
-    async () => {
+    async (uncertain) => {
       const latest = await readSettings(owner)
+      if (
+        uncertain &&
+        latest.version === base.version &&
+        latest.display_text === base.display_text &&
+        latest.field_policy.show_orcid === base.field_policy.show_orcid &&
+        latest.field_policy.show_research_area === base.field_policy.show_research_area
+      )
+        return true
       if (text === base.display_text) edit(latest.display_text)
       change({
         show_orcid:
@@ -90,6 +98,7 @@ function SettingsForm({
       })
       setBase(latest)
       show(true)
+      return false
     },
   )
   const changed =
@@ -118,7 +127,7 @@ function SettingsForm({
       <p className="text-sm text-muted mb-4">
         版本 {base.version} · 仅展示正式资料允许公开的字段。
       </p>
-      <fieldset disabled={save.busy || !!save.retry} className="grid gap-4">
+      <fieldset disabled={save.busy || !!save.retry || !!save.recheck} className="grid gap-4">
         <label className="grid gap-2">
           个人介绍
           <textarea
@@ -168,6 +177,11 @@ function SettingsForm({
           </Link>
         </div>
       </fieldset>
+      {save.recheck && (
+        <Button disabled={save.busy} onClick={save.recheck}>
+          重新核对
+        </Button>
+      )}
       {save.retry && (
         <Button disabled={save.busy} onClick={save.retry}>
           重试原请求

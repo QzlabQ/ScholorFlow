@@ -44,23 +44,47 @@ export async function findItem({ api, portal }: Access, id: string, signal?: Abo
 }
 
 type Send<T> = () => Promise<T>
-export function useSave<T>(owner: Owner, saved: (value: T) => void, conflict: () => Promise<void>) {
+export function useSave<T>(
+  owner: Owner,
+  saved: (value: T) => void,
+  reconcile: (uncertain: boolean) => Promise<boolean>,
+) {
   const [busy, lock] = useState(false)
   const [message, report] = useState('')
   const [error, warn] = useState('')
   const [retry, setRetry] = useState<Send<T>>()
+  const [pending, setPending] = useState<Send<T>>()
+  async function check(send: Send<T>) {
+    setRetry(undefined)
+    setPending(undefined)
+    try {
+      if (await reconcile(true)) {
+        setRetry(() => send)
+        warn('服务器版本和内容均未变化，可沿用原请求重试。')
+      } else warn('服务器内容已更新，请核对实际结果。')
+    } catch (cause) {
+      if (denied(cause)) owner.revoke()
+      else {
+        setPending(() => send)
+        warn('结果未确认。' + problem(cause))
+      }
+    }
+  }
   const active = useRef(false)
-  async function run(send: Send<T>) {
+  async function run(send: Send<T>, checkOnly = false) {
     if (active.current) return
     active.current = true
     lock(true)
     warn('')
     report('')
+    let sent = false
     try {
       if (!(await owner.verify())) {
         owner.revoke()
         return
       }
+      if (checkOnly) return await check(send)
+      sent = true
       const result = await send()
       setRetry(undefined)
       saved(result)
@@ -73,7 +97,7 @@ export function useSave<T>(owner: Owner, saved: (value: T) => void, conflict: ()
       if (e instanceof ApiError && e.status === 409) {
         setRetry(undefined)
         try {
-          await conflict()
+          await reconcile(false)
           warn('版本已变化，已保留输入。请核对最新内容后再次保存。')
         } catch (cause) {
           if (denied(cause)) owner.revoke()
@@ -81,8 +105,11 @@ export function useSave<T>(owner: Owner, saved: (value: T) => void, conflict: ()
         }
       } else {
         const uncertain = e instanceof ApiError && (e.status === 0 || e.status >= 500)
-        setRetry(uncertain ? () => send : undefined)
-        warn((uncertain ? '结果未确认，请沿用原请求重试。' : '') + problem(e))
+        if (sent && uncertain) await check(send)
+        else {
+          if (sent) setRetry(undefined)
+          warn(problem(e))
+        }
       }
     } finally {
       active.current = false
@@ -94,6 +121,7 @@ export function useSave<T>(owner: Owner, saved: (value: T) => void, conflict: ()
     error,
     message,
     run,
+    recheck: pending ? () => void run(pending, true) : undefined,
     retry: retry ? () => void run(retry) : undefined,
     clear: () => {
       warn('')

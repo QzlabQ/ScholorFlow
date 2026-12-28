@@ -250,3 +250,37 @@ it('改密结果丢失时说明可能已生效，不自动重发', async () => {
   await screen.findByText(/密码可能已修改/)
   expect(sends).toBe(1)
 })
+
+it('资料发生同字段冲突，重新读取失败时禁止提交，核对后保留本次输入', async () => {
+  const mock = createMockFetch('success')
+  let reads = 0
+  const writes: unknown[] = []
+  openAccountPage(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'https://local.test')
+    if (url.pathname !== '/api/v1/accounts/me') return mock(input, init)
+    if (init?.method === 'GET') {
+      reads++
+      if (reads === 2) throw new TypeError()
+      return response(init, {
+        account: reads === 1 ? profile : { ...profile, display_name: '另一端的名称', version: 3 },
+      })
+    }
+    writes.push(JSON.parse(String(init?.body)))
+    if (writes.length === 1)
+      return response(init, { code: 'CONFLICT', message: '资料有变化', current_version: 2 }, 409)
+    return response(init, { account: { ...profile, display_name: '本次名称', version: 4 } })
+  })
+  const name = await screen.findByRole('textbox', { name: '显示名' })
+  fireEvent.change(name, { target: { value: '本次名称' } })
+  const save = screen.getByRole('button', { name: '保存资料' })
+  fireEvent.click(save)
+  const reload = await screen.findByText('重新读取资料')
+  expect(save).toHaveProperty('disabled', true)
+  expect(writes).toHaveLength(1)
+  fireEvent.click(reload)
+  await screen.findByText(/另一端的名称/)
+  expect(name).toHaveProperty('value', '本次名称')
+  fireEvent.click(save)
+  await screen.findByText('个人资料已保存。')
+  expect(writes[1]).toEqual({ expected_version: 3, display_name: '本次名称' })
+})

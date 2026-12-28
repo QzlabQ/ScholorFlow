@@ -81,6 +81,9 @@ export function AccountMenu() {
               管理工作区
             </Link>
           )}
+          <Link className={item} to="/researcher/messages">
+            个人消息
+          </Link>
           <Link className={item} to="/researcher/account">
             个人资料
           </Link>

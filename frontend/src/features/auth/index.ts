@@ -1,4 +1,5 @@
 export { AccountMenu } from './components/AccountMenu'
+export { AccountSettingsPage } from './pages/AccountSettingsPage'
 export { AuthPage } from './pages/AuthPage'
 export { SessionProvider } from './SessionProvider'
 export { useSession } from './useSession'

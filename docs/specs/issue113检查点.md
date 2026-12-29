@@ -22,3 +22,11 @@
 ## 确认记录
 
 - 2026-12-29：CodeAstronauth 已认领 Issue #113，写明演练范围与首批正反例，等待人工确认。
+- 2026-12-29：用户回复“继续”，确认按本检查点实施。
+
+## 实施与验证记录
+
+- 本机 `scripts/release.py mock` 的 11 个发布编排场景通过，覆盖网站就绪失败、网站版本不符、采集更新失败、回执丢失和正常双机更新。`scripts.test_release` 与 `scripts.test_build_release` 共 57 项通过、1 项按环境跳过；首次在 Windows 默认 GBK 输出编码下有一项路径比较失败，设置 `PYTHONUTF8=1` 后 57 项通过。
+- 本机 PostgreSQL 16.16 的一次性容器运行九版迁移，创建两篇合成论文、账号与有效会话。`pg_dump` 备份后撤回一篇并停用账号，再用 `pg_restore` 恢复早期状态；核实决定依据后重放撤回与停用。公开视图数量依次为 2、1、2、1，撤回项在公开视图和门户视图中消失，旧会话失效，缓存版本前进，来源引用和索引待办数量一致。三项 `scripts.test_rehearse_recovery` 测试通过，包括缺少决定依据时拒绝开放的反例。
+- [主分支 Build 运行](https://github.com/QzlabQ/ScholorFlow/actions/runs/52485721677)的设计任务因浅克隆无法取得 `HEAD^` 而失败，`package` 未运行；已将 Build 的设计任务改为完整克隆并补静态测试。当前还没有两份成功的主分支发布包，本机未执行正式双机镜像升级、真实网站与采集进程的兼容核验、CSS 重建和云端 ECS/RDS/OBS 检查。数据库演练使用本机脚本执行的迁移，不等同于正式 Flyway 发布过程。
+- 脱敏输出保存在 `.local/issue113-release-mock.json` 与 `.local/issue113-recovery.json`，其中不包含测试账号的凭据或证明内容。恢复点后的决定证据在脚本运行时核对；演练完成后一次性容器和备份文件已移除。

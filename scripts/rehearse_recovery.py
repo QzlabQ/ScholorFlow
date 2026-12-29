@@ -121,6 +121,10 @@ def observed(container: str, database: str, ids: dict[str, str]) -> dict[str, st
                                  f"SELECT count(*) FROM scholar.valid_session WHERE account_id='{account}'"),
         "enabled": scalar(container, database,
                           f"SELECT enabled FROM scholar.user_account WHERE id='{account}'"),
+        "remove_task": scalar(container, database, f"""SELECT count(*)
+            FROM scholar.update_record u JOIN scholar.index_task t ON t.update_id=u.id
+            WHERE u.entity_type='achievement' AND u.entity_id='{work}'
+              AND u.to_version=2 AND t.action='remove' AND t.state='pending'"""),
         "index_tasks": scalar(container, database, "SELECT count(*) FROM scholar.index_task"),
         "proof_refs": scalar(container, database, "SELECT count(*) FROM scholar.claim_submission"),
         "source_refs": scalar(container, database, "SELECT count(*) FROM scholar.achievement_source"),
@@ -157,7 +161,7 @@ def run() -> dict[str, object]:
              "-e", "POSTGRES_HOST_AUTH_METHOD=trust", IMAGE])
     try:
         for _ in range(30):
-            result = subprocess.run(["docker", "exec", container, "pg_isready", "-U", "postgres"],
+            result = subprocess.run(["docker", "exec", container, "pg_isready", "-h", "127.0.0.1", "-U", "postgres"],
                                     capture_output=True, check=False)
             if result.returncode == 0:
                 break
@@ -187,19 +191,15 @@ def run() -> dict[str, object]:
                 COMMIT;""")
             after = observed(container, "issue113_test", ids)
             expect_observed(after, public_count="1", withdrawn="0", enabled="f")
-            decision = scalar(container, "issue113_test", f"""SELECT count(*)
-                FROM scholar.update_record u JOIN scholar.index_task t ON t.update_id=u.id
-                WHERE u.entity_id='{ids['withdrawn']}' AND u.to_version=2 AND t.action='remove'""")
-            require_decision_evidence(decision, after["enabled"])
-            command(["docker", "exec", "-u", "postgres", container, "dropdb", "-U", "postgres", "issue113_test"])
-            sql(container, "postgres", "CREATE DATABASE issue113_test")
+            require_decision_evidence(after["remove_task"], after["enabled"])
+            sql(container, "postgres", "CREATE DATABASE issue113_restored")
             command(["docker", "exec", "-i", "-u", "postgres", container, "pg_restore", "-U", "postgres",
-                     "-d", "issue113_test", "--exit-on-error"], input_data=backup.read_bytes())
-            restored = observed(container, "issue113_test", ids)
+                     "-d", "issue113_restored", "--exit-on-error"], input_data=backup.read_bytes())
+            restored = observed(container, "issue113_restored", ids)
             expect_observed(restored, public_count="2", withdrawn="1", enabled="t")
             # 备份点之后的人工决定不能随早期备份一同消失，先重放并核对，再开放查询。
-            require_decision_evidence(decision, after["enabled"])
-            sql(container, "issue113_test", f"""BEGIN;
+            require_decision_evidence(after["remove_task"], after["enabled"])
+            sql(container, "issue113_restored", f"""BEGIN;
                 SET LOCAL search_path=scholar,pg_catalog;
                 SELECT set_config('sf.request_id',gen_random_uuid()::text,true),
                        set_config('sf.system_actor','issue113-recovery',true),
@@ -209,8 +209,9 @@ def run() -> dict[str, object]:
                 UPDATE user_account SET enabled=false WHERE id='{ids['account']}';
                 DELETE FROM search_snapshot;
                 COMMIT;""")
-            final = observed(container, "issue113_test", ids)
+            final = observed(container, "issue113_restored", ids)
             expect_observed(final, public_count="1", withdrawn="0", enabled="f")
+            require_decision_evidence(final["remove_task"], final["enabled"])
             if int(final["cache_version"]) <= int(restored["cache_version"]):
                 raise RehearsalError("恢复后公开缓存版本未前进")
             if (final["proof_refs"] != "1" or final["proof_refs"] != restored["proof_refs"]

@@ -2,6 +2,7 @@
 
 import os
 import unittest
+from unittest.mock import patch
 
 from scripts import rehearse_recovery
 
@@ -20,6 +21,27 @@ class RecoveryRehearsalTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(rehearse_recovery.RehearsalError, "withdrawn_query_candidate"):
             rehearse_recovery.expect_observed(observed, public_count="1", withdrawn="0", enabled="f")
+
+    @unittest.skipUnless(os.getenv("SF_ISSUE113_REAL_DB") == "yes", "需显式启用一次性 Docker 数据库")
+    def test_replay_wrong_action_with_unchanged_task_count(self):
+        observe = rehearse_recovery.observed
+        counts = []
+
+        def corrupt_replay(container, database, ids):
+            if database == "issue113_restored" and len(counts) == 3:
+                changed = rehearse_recovery.sql(container, database, """
+                    UPDATE scholar.index_task SET action='upsert'
+                    WHERE action='remove' RETURNING 1;
+                """)
+                self.assertEqual(changed, "1")
+            row = observe(container, database, ids)
+            counts.append(row["index_tasks"])
+            return row
+
+        with patch.object(rehearse_recovery, "observed", side_effect=corrupt_replay):
+            with self.assertRaisesRegex(rehearse_recovery.RehearsalError, "缺少可核实依据"):
+                rehearse_recovery.run()
+        self.assertEqual(counts, ["2", "3", "2", "3"])
 
     @unittest.skipUnless(os.getenv("SF_ISSUE113_REAL_DB") == "yes", "需显式启用一次性 Docker 数据库")
     def test_real_postgres_backup_restore(self):

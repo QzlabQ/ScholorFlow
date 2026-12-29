@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { expect, test, type Browser, type BrowserContext } from '@playwright/test'
 
+import { publicMarker } from './public-marker'
+
 const origin = process.env.SF_REAL_BASE_URL ?? 'https://localhost:5173'
 const container = process.env.SF_REAL_DB_CONTAINER ?? ''
 const password = process.env.SF_REAL_DB_PASSWORD ?? ''
@@ -113,7 +115,7 @@ test.beforeAll(async () => {
 })
 
 async function institution(context: BrowserContext) {
-  const name = '联调机构' + randomUUID().slice(0, 8)
+  const name = '联调机构' + publicMarker()
   const id = assertUuid(
     sql(`WITH src AS (
  INSERT INTO scholar.data_source(source_name,endpoint,license_note)

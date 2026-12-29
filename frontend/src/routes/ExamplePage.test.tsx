@@ -9,6 +9,20 @@ beforeEach(() => {
   vi.stubEnv('VITE_API_MOCK', undefined)
   vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => {
     const response = await mock(...args)
+    if (String(args[0]).startsWith('/api/v1/admin/accounts?')) {
+      const { headers } = response
+      return Response.json(
+        {
+          request_id: headers.get('X-Request-Id'),
+          schema_version: '1.0',
+          items: [],
+          page: 1,
+          page_size: 20,
+          total: 0,
+        },
+        { headers },
+      )
+    }
     if (args[0] !== '/api/v1/sessions/current') return response
     const body = await response.json()
     body.account.roles = ['admin', 'researcher']
@@ -139,8 +153,6 @@ it.each([
   ['/researcher/works', '成果展示'],
   ['/researcher/account', '账号安全'],
   ['/admin', '管理工作台'],
-  ['/admin/tasks', '采集任务'],
-  ['/admin/review', '成果审核'],
 ])('工作区地址 %s 加载共享页面与可交互组件', async (path, title) => {
   openPage(path)
   expect(await screen.findByRole('heading', { name: title })).toBeTruthy()
@@ -152,6 +164,7 @@ it.each([
   ['/admin/', '管理工作台'],
   ['/Admin', '管理工作台'],
   ['/admin/tasks/', '采集任务'],
+  ['/admin/accounts', '账号管理'],
   ['/RESEARCHER/Works/?tab=1', '成果展示'],
 ])('路由 %s 的标题与当前导航一致', async (path, title) => {
   openPage(path)
@@ -162,12 +175,15 @@ it.each([
 it('从首页进入工作区，切换功能时清空筛选和页码', async () => {
   openPage('/?type=paper')
   fireEvent.click(await screen.findByRole('link', { name: '工作区' }))
-  fireEvent.click(screen.getByRole('link', { name: '采集任务' }))
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'SF-2026' } })
   fireEvent.click(screen.getByRole('button', { name: '应用筛选' }))
   fireEvent.click(screen.getByRole('button', { name: '下一页' }))
   expect(screen.getByText('SF-2026-004')).toBeTruthy()
-  fireEvent.click(screen.getByRole('link', { name: '成果审核' }))
+  fireEvent.click(screen.getByRole('link', { name: '账号管理' }))
+  await screen.findByText('没有符合条件的账号，请调整筛选条件。')
+  const search = screen.getByRole('searchbox', { name: '登录名或显示名' })
+  expect(search).toHaveProperty('value', '')
+  fireEvent.click(screen.getByRole('link', { name: '管理工作台' }))
   expect(screen.getByDisplayValue('')).toBeTruthy()
   expect(screen.getByText('SF-2026-001')).toBeTruthy()
   expect(screen.getByText(/第 1 页/)).toBeTruthy()

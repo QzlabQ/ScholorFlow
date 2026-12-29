@@ -193,6 +193,7 @@ class WorkflowTests(unittest.TestCase):
             "browser-checks",
         }
         self.assertTrue(expected_checks.issubset(jobs.keys()))
+        self.assertEqual(jobs["design-checks"]["steps"][0]["with"]["fetch-depth"], 0)
 
         for job in jobs.values():
             for step in job.get("steps", []):

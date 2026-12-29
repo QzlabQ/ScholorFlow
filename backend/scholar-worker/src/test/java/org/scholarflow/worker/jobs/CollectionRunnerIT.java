@@ -353,6 +353,64 @@ class CollectionRunnerIT {
     }
 
     @Test
+    void issue101ResumesSameFileTaskAfterCommittedBatchAndExpiredWorkerLease() throws Exception {
+        UUID sourceId = createSource("联调中断目录", "文件导入，断点接手", "仅测试");
+        var csv = new StringBuilder(
+                "source_name,file_version,source_record_id,source_url,title,authors,year,doi\n");
+        for (int i = 1; i <= 105; i++) {
+            csv.append("联调中断目录,v1,id-%d,https://data.invalid/p/%d,联调成果%d,林甲,2024,10.1000/interrupt-%d\n"
+                    .formatted(i, i, i, i));
+        }
+        UUID importId = saveImport(sourceId, "csv", csv.toString().getBytes(UTF_8));
+        UUID taskId = enqueueTask(sourceId, "issue101-lease-recovery", "file",
+                "{\"import_id\":\"" + importId + "\"}", importId, null);
+        Lease first = leases.claim().orElseThrow();
+        assertThat(first.taskId()).isEqualTo(taskId);
+        var committed = new AtomicInteger();
+        var interruptedRunner = new ScheduledCollectionRunner(db, (l, u, h) -> ok("{}"),
+                new BatchCommits() {
+                    @Override public ObjectReference saveOriginal(Lease l, byte[] payload)
+                            throws java.io.IOException { return commits.saveOriginal(l, payload); }
+                    @Override public Committed commit(Batch batch) throws java.io.IOException {
+                        Committed result = commits.commit(batch);
+                        committed.incrementAndGet();
+                        return result;
+                    }
+                    @Override public Optional<Committed> find(Lease l, int number, String start) {
+                        return commits.find(l, number, start);
+                    }
+                    @Override public Optional<Committed> latest(Lease l) { return commits.latest(l); }
+                }, storage, cleaner, openAlex, crossref, TaskIndexSync.noop(), "", Clock.systemUTC());
+        interruptedRunner.run(first, () -> committed.get() == 0 && leases.active(first));
+        assertThat(committed).hasValue(1);
+        assertThat(queries.getTask(taskId).orElseThrow().summary().counts().processedCount()).isEqualTo(100);
+        assertThat(db.sql("SELECT checkpoint FROM collection_task WHERE id=?").param(taskId)
+                .query(String.class).single()).isEqualTo("100");
+        db.sql("UPDATE collection_task SET lease_until=clock_timestamp()+interval '150 milliseconds' WHERE id=?")
+                .param(taskId).update();
+        await().atMost(Duration.ofSeconds(5)).until(() -> db.sql(
+                "SELECT lease_until<=clock_timestamp() FROM collection_task WHERE id=?")
+                .param(taskId).query(Boolean.class).single());
+        assertThat(leases.recoverOne()).isTrue();
+        assertThat(leases.complete(first)).isFalse();
+        db.sql("UPDATE collection_task SET next_run_at=clock_timestamp()-interval '1 second' WHERE id=?")
+                .param(taskId).update();
+        Lease second = leases.claim().orElseThrow();
+        assertThat(second.taskId()).isEqualTo(taskId);
+        assertThat(second.leaseId()).isNotEqualTo(first.leaseId());
+        assertThat(second.checkpoint()).isEqualTo("100");
+        app.getBean(CollectionRunner.class).run(second, () -> leases.active(second));
+        assertThat(leases.complete(second)).isTrue();
+        var result = queries.getTask(taskId).orElseThrow();
+        assertThat(result.summary().state()).isEqualTo("success");
+        assertThat(result.summary().counts().processedCount()).isEqualTo(105);
+        assertThat(db.sql("SELECT count(*) FROM processing_batch WHERE task_id=?")
+                .param(taskId).query(Integer.class).single()).isEqualTo(2);
+        assertThat(db.sql("SELECT count(*) FROM processing_entry e JOIN processing_batch b ON b.id=e.batch_id WHERE b.task_id=?")
+                .param(taskId).query(Integer.class).single()).isEqualTo(105);
+    }
+
+    @Test
     void t01T02T03TwoSourceImportKeepsErrorsAndAwaitsHumanMerge() throws Exception {
         UUID firstSource = createSource("联调目录甲", "文件导入，目录甲", "仅测试");
         UUID secondSource = createSource("联调目录乙", "文件导入，目录乙", "仅测试");

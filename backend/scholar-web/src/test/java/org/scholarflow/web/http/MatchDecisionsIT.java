@@ -496,6 +496,48 @@ class MatchDecisionsIT {
         assertThat(undone.get("restored_id").asString()).isEqualTo(absorbed.toString());
         assertThat(undone.get("record_version").asLong()).isEqualTo(3L);
         assertThat(
+                        db.sql("SELECT record_version FROM achievement WHERE id=?")
+                                .param(absorbed)
+                                .query(Long.class)
+                                .single())
+                .isEqualTo(2L);
+        assertThat(
+                        db.sql("""
+                                SELECT count(*) FROM update_record u JOIN index_task t ON t.update_id=u.id
+                                WHERE u.entity_type='achievement' AND u.entity_id=?
+                                  AND u.to_version=2 AND t.action='remove'
+                                """)
+                                .param(absorbed)
+                                .query(Integer.class)
+                                .single())
+                .isOne();
+        assertThat(
+                        db.sql("SELECT rollback_log_id IS NOT NULL FROM merge_event WHERE id=?")
+                                .param(mergeId)
+                                .query(Boolean.class)
+                                .single())
+                .isTrue();
+        assertThat(
+                        db.sql("""
+                                SELECT r.source_id FROM achievement_source s
+                                JOIN source_record r ON r.id=s.record_id
+                                WHERE s.achievement_id=?
+                                """)
+                                .param(master)
+                                .query(UUID.class)
+                                .list())
+                .containsExactly(sourceA);
+        assertThat(
+                        db.sql("""
+                                SELECT r.source_id FROM achievement_source s
+                                JOIN source_record r ON r.id=s.record_id
+                                WHERE s.achievement_id=?
+                                """)
+                                .param(absorbed)
+                                .query(UUID.class)
+                                .list())
+                .containsExactly(sourceB);
+        assertThat(
                         db.sql("SELECT title FROM achievement WHERE id=?")
                                 .param(master)
                                 .query(String.class)

@@ -8,6 +8,7 @@ const ids = {
   scholars: ['98000000-0000-4000-8000-000000000201', '98000000-0000-4000-8000-000000000202'],
   papers: ['98000000-0000-4000-8000-000000000301', '98000000-0000-4000-8000-000000000302'],
   project: '98000000-0000-4000-8000-000000000303',
+  sort: [1, 2, 3].map((n) => `98000000-0000-4000-8000-${String(500 + n).padStart(12, '0')}`),
   snapshot: [1, 2, 3, 4, 5].map(
     (n) => `98000000-0000-4000-8000-${String(400 + n).padStart(12, '0')}`,
   ),
@@ -40,13 +41,18 @@ function sql(statement: string) {
   ).trim()
 }
 
-function withdraw(achievementIds: string[]) {
+function setVisibility(achievementIds: string[], visibility: 'public' | 'private') {
   sql(`BEGIN; SET LOCAL search_path=scholar,pg_catalog;
     SELECT set_config('sf.request_id',gen_random_uuid()::text,true),
       set_config('sf.system_actor','issue98-fixture',true),
-      set_config('sf.reason','withdraw isolated fixture',true);
-    UPDATE achievement SET visibility='private',record_version=record_version+1
-      WHERE id IN (${achievementIds.map((id) => `'${id}'`).join(',')}); COMMIT;`)
+      set_config('sf.reason','set isolated fixture visibility',true);
+    UPDATE achievement SET visibility='${visibility}',record_version=record_version+1
+      WHERE id IN (${achievementIds.map((id) => `'${id}'`).join(',')})
+      AND visibility<>'${visibility}'; COMMIT;`)
+}
+
+function withdraw(achievementIds: string[]) {
+  setVisibility(achievementIds, 'private')
 }
 
 async function index(kind: string, id: string, body: Record<string, unknown>) {
@@ -110,6 +116,23 @@ async function seedIndex() {
     author_ids: [],
     year: 2021,
   })
+  for (const [n, id] of ids.sort.entries()) {
+    const title = ['排序样本 A', '联调排序论文 B', '联调排序 C'][n]
+    await index('achievement', id, {
+      ...base,
+      record_version: Number(versions.get(id)),
+      achievement_id: id,
+      type: n === 0 ? 'project' : 'paper',
+      title,
+      title_normalized: title,
+      authors: n === 1 ? ['联调排序'] : [],
+      institutions: [],
+      institution_ids: [],
+      identifiers: [n === 0 ? '联调排序' : `10.9800/sort-${n}`],
+      author_ids: [],
+      year: [2015, 2024, 2025][n],
+    })
+  }
   for (const [n, id] of ids.snapshot.entries()) {
     await index('achievement', id, {
       ...base,
@@ -146,6 +169,14 @@ async function seedIndex() {
   })
 }
 
+async function seedSortFixture() {
+  const existing = sql(`SELECT count(*) FROM scholar.achievement WHERE id='${ids.sort[0]}'`)
+  if (existing === '0') {
+    const file = fileURLToPath(new URL('./search-sort-fixture.sql', import.meta.url))
+    sql(readFileSync(file, 'utf8'))
+  }
+}
+
 test.beforeAll(async () => {
   for (const name of [postgres, search]) {
     const label = execFileSync(
@@ -176,6 +207,7 @@ test.beforeAll(async () => {
     const file = fileURLToPath(new URL('./search-fixture.sql', import.meta.url))
     sql(readFileSync(file, 'utf8'))
   }
+  await seedSortFixture()
   sql(`BEGIN; SET LOCAL search_path=scholar,pg_catalog;
     SELECT set_config('sf.request_id',gen_random_uuid()::text,true),
       set_config('sf.system_actor','issue98-fixture',true),
@@ -224,13 +256,43 @@ test('真实成果检索、筛选和详情', async ({ page, request }) => {
 })
 
 test('旧论文 DOI 精确命中优先于新论文题名', async ({ request }) => {
-  const result = await request.get(
-    `${origin}/api/v1/search?entity_type=achievement&q=10.9800%2Fold&sort=year_desc`,
+  for (const sort of ['relevance', 'year_desc']) {
+    const result = await request.get(
+      `${origin}/api/v1/search?entity_type=achievement&q=10.9800%2Fold&sort=${sort}`,
+    )
+    expect(result.ok()).toBeTruthy()
+    const body = await result.json()
+    expect(body.total).toBe(2)
+    expect(body.items[0].achievement_id).toBe(ids.papers[0])
+  }
+})
+
+test('T-08 相关性与年份排序切换保持 A 首位并交换 B、C', async ({ page, request }) => {
+  const query = 'entity_type=achievement&q=联调排序'
+  const resultIds = () =>
+    page
+      .locator('section[aria-label="检索结果"] a[href*="/achievements/"]')
+      .evaluateAll((links) =>
+        links.map((link) => (link as HTMLAnchorElement).pathname.split('/').at(-1)),
+      )
+  const relevance = await (await request.get(`${origin}/api/v1/search?${query}`)).json()
+  expect(relevance.items.map((item: { achievement_id: string }) => item.achievement_id)).toEqual(
+    ids.sort,
   )
-  expect(result.ok()).toBeTruthy()
-  const body = await result.json()
-  expect(body.total).toBe(2)
-  expect(body.items[0].achievement_id).toBe(ids.papers[0])
+  const year = await (await request.get(`${origin}/api/v1/search?${query}&sort=year_desc`)).json()
+  expect(year.items.map((item: { achievement_id: string }) => item.achievement_id)).toEqual([
+    ids.sort[0],
+    ids.sort[2],
+    ids.sort[1],
+  ])
+  await page.goto(`/?${query}`)
+  await expect(
+    page.locator('section[aria-label="检索结果"] a[href*="/achievements/"]'),
+  ).toHaveCount(3)
+  await expect.poll(resultIds).toEqual(ids.sort)
+  await page.getByLabel('排序').selectOption('year_desc')
+  await expect(page).toHaveURL(/sort=year_desc/)
+  await expect.poll(resultIds).toEqual([ids.sort[0], ids.sort[2], ids.sort[1]])
 })
 
 test('同名异人和机构资料按编号保留', async ({ page, request }) => {
@@ -373,57 +435,67 @@ test('五分钟后旧凭据失效，页面提供重新检索', async ({ page, re
 
 test('T-24 原位置空页仍可继续翻页，数量和分面按公开状态重算', async ({ request }) => {
   const query = 'entity_type=achievement&q=联调快照&page_size=2'
-  const first = await (await request.get(`${origin}/api/v1/search?${query}`)).json()
-  expect(first.items.map((item: { achievement_id: string }) => item.achievement_id)).toEqual(
-    ids.snapshot.slice(0, 2),
-  )
-  expect(first.total).toBe(5)
-  const token = first.snapshot_token as string
-  withdraw([ids.snapshot[1]!, ids.snapshot[4]!])
-  const after = await (
-    await request.get(`${origin}/api/v1/search?${query}&snapshot_token=${token}`)
-  ).json()
-  expect(after.items.map((item: { achievement_id: string }) => item.achievement_id)).toEqual([
-    ids.snapshot[0],
-  ])
-  expect(after.total).toBe(3)
-  expect(after.facets.year).toEqual(
-    expect.arrayContaining([expect.objectContaining({ key: '2024', count: 3 })]),
-  )
-  expect(after.has_next).toBe(true)
-  const page2 = await (
-    await request.get(`${origin}/api/v1/search?${query}&page=2&snapshot_token=${token}`)
-  ).json()
-  expect(page2.items.map((item: { achievement_id: string }) => item.achievement_id)).toEqual(
-    ids.snapshot.slice(2, 4),
-  )
-  expect(page2.has_next).toBe(false)
-  withdraw([ids.snapshot[0]!])
-  const empty = await (
-    await request.get(`${origin}/api/v1/search?${query}&snapshot_token=${token}`)
-  ).json()
-  expect(empty.items).toEqual([])
-  expect(empty.total).toBe(2)
-  expect(empty.has_next).toBe(true)
-  expect((await request.get(`${origin}/api/v1/achievements/${ids.snapshot[0]}`)).status()).toBe(404)
+  try {
+    const first = await (await request.get(`${origin}/api/v1/search?${query}`)).json()
+    expect(first.items.map((item: { achievement_id: string }) => item.achievement_id)).toEqual(
+      ids.snapshot.slice(0, 2),
+    )
+    expect(first.total).toBe(5)
+    const token = first.snapshot_token as string
+    withdraw([ids.snapshot[1]!, ids.snapshot[4]!])
+    const after = await (
+      await request.get(`${origin}/api/v1/search?${query}&snapshot_token=${token}`)
+    ).json()
+    expect(after.items.map((item: { achievement_id: string }) => item.achievement_id)).toEqual([
+      ids.snapshot[0],
+    ])
+    expect(after.total).toBe(3)
+    expect(after.facets.year).toEqual(
+      expect.arrayContaining([expect.objectContaining({ key: '2024', count: 3 })]),
+    )
+    expect(after.has_next).toBe(true)
+    const page2 = await (
+      await request.get(`${origin}/api/v1/search?${query}&page=2&snapshot_token=${token}`)
+    ).json()
+    expect(page2.items.map((item: { achievement_id: string }) => item.achievement_id)).toEqual(
+      ids.snapshot.slice(2, 4),
+    )
+    expect(page2.has_next).toBe(false)
+    withdraw([ids.snapshot[0]!])
+    const empty = await (
+      await request.get(`${origin}/api/v1/search?${query}&snapshot_token=${token}`)
+    ).json()
+    expect(empty.items).toEqual([])
+    expect(empty.total).toBe(2)
+    expect(empty.has_next).toBe(true)
+    expect((await request.get(`${origin}/api/v1/achievements/${ids.snapshot[0]}`)).status()).toBe(
+      404,
+    )
+  } finally {
+    setVisibility(ids.snapshot, 'public')
+  }
 })
 
 test('撤回后旧快照按当前公开范围重算，详情与提示不可见', async ({ request }) => {
-  const query = 'entity_type=achievement&q=星河检索&sort=year_desc&page_size=1'
-  const first = await (await request.get(`${origin}/api/v1/search?${query}`)).json()
-  const token = first.snapshot_token as string
-  withdraw([ids.papers[1]!])
-  const page2 = await (
-    await request.get(`${origin}/api/v1/search?${query}&page=2&snapshot_token=${token}`)
-  ).json()
-  expect(page2.total).toBe(1)
-  expect(page2.visibility_changed).toBe(true)
-  expect(page2.has_next).toBe(false)
-  expect((await request.get(`${origin}/api/v1/achievements/${ids.papers[1]}`)).status()).toBe(404)
-  const suggest = await (
-    await request.get(`${origin}/api/v1/suggestions?entity_type=achievement&q=星河检索新`)
-  ).json()
-  expect(JSON.stringify(suggest)).not.toContain(ids.papers[1])
+  try {
+    const query = 'entity_type=achievement&q=星河检索&sort=year_desc&page_size=1'
+    const first = await (await request.get(`${origin}/api/v1/search?${query}`)).json()
+    const token = first.snapshot_token as string
+    withdraw([ids.papers[1]!])
+    const page2 = await (
+      await request.get(`${origin}/api/v1/search?${query}&page=2&snapshot_token=${token}`)
+    ).json()
+    expect(page2.total).toBe(1)
+    expect(page2.visibility_changed).toBe(true)
+    expect(page2.has_next).toBe(false)
+    expect((await request.get(`${origin}/api/v1/achievements/${ids.papers[1]}`)).status()).toBe(404)
+    const suggest = await (
+      await request.get(`${origin}/api/v1/suggestions?entity_type=achievement&q=星河检索新`)
+    ).json()
+    expect(JSON.stringify(suggest)).not.toContain(ids.papers[1])
+  } finally {
+    setVisibility([ids.papers[1]!], 'public')
+  }
 })
 
 test('检索节点只返回部分分片时拒绝不完整候选', async ({ page, request }) => {
@@ -524,7 +596,7 @@ test('隔离检索节点中断时返回 503，恢复后可重新查询', async (
     .toBe(200)
   const restored = await request.get(`${origin}/api/v1/search?q=星河检索`)
   expect(restored.ok()).toBeTruthy()
-  expect((await restored.json()).total).toBe(1)
+  expect((await restored.json()).total).toBe(2)
 })
 
 test('数据库不能核实公开范围时不返回旧结果或计数', async ({ request }) => {

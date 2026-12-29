@@ -2,6 +2,8 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { expect, test, type Browser, type BrowserContext } from '@playwright/test'
 
+import { publicMarker } from './public-marker'
+
 const origin = process.env.SF_REAL_BASE_URL ?? 'https://localhost:5173'
 const container = process.env.SF_REAL_DB_CONTAINER ?? ''
 const password = process.env.SF_REAL_DB_PASSWORD ?? ''
@@ -52,13 +54,6 @@ function sql(statement: string) {
     ],
     statement,
   )
-}
-
-// 公开姓名、来源名和路径不能包含疑似电话的连续数字。
-function publicMarker() {
-  return randomUUID()
-    .slice(0, 8)
-    .replace(/[0-9]/g, (n) => String.fromCharCode(103 + Number(n)))
 }
 
 function portal() {

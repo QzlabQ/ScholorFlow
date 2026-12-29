@@ -2,7 +2,7 @@ import { lazy, Suspense } from 'react'
 import { createPath, Link, Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
 import { createAppClient } from '@/app/api'
 import { ErrorState, LoadingState } from '@/components/ui'
-import { AuthPage, SessionProvider, useSession } from '@/features/auth'
+import { AccountSettingsPage, AuthPage, SessionProvider, useSession } from '@/features/auth'
 import { PublicLayout } from '@/layouts/PublicLayout'
 import { AdminLayout } from '@/layouts/WorkspaceLayout'
 import { ApiPreview } from './ApiPreview'
@@ -99,6 +99,7 @@ function Workspace({ page }: { page?: WorkspacePage }) {
       </PublicLayout>
     )
   }
+  if (page.to === '/researcher/account') return <AccountSettingsPage />
   if (page.to === '/admin/review') {
     return (
       <AdminLayout title={page.title}>

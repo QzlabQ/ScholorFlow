@@ -11,6 +11,7 @@ import { PublicSearchPage } from './PublicSearchPage'
 import { canVisit, workspacePages, type WorkspacePage } from './workspacePages'
 import { WorkspacePreview } from './WorkspacePreview'
 
+const ReviewRoute = lazy(() => import('./ReviewCorrectionsRoute'))
 const CorrectionsRoute = lazy(() => import('./CorrectionsRoute'))
 const AchievementReviews = lazy(() => import('@/features/admin/AchievementReviews'))
 const ClaimReviewRoute = lazy(() => import('./ClaimReviewRoute'))
@@ -26,6 +27,8 @@ const ScholarPortalPage = lazy(() =>
 const TasksPage = lazy(() => import('@/features/collection/TasksPage'))
 const SourcesPage = lazy(() => import('@/features/collection/SourcesPage'))
 const MatchReviewPage = lazy(() => import('@/features/admin/matching'))
+
+const ManagePortalRoute = lazy(() => import('./ManagePortalRoute'))
 
 function Portal() {
   const session = useSession()
@@ -49,6 +52,13 @@ function Workspace({ page }: { page?: WorkspacePage }) {
       </PublicLayout>
     )
   if (!account) return <Navigate replace to="/login" state={{ from: createPath(location) }} />
+  if ((page?.to === '/researcher' || page?.to === '/researcher/works') && canVisit(page, account)) {
+    return (
+      <Suspense fallback={<LoadingState label="正在加载本人门户" />}>
+        <ManagePortalRoute works={page.to === '/researcher/works'} />
+      </Suspense>
+    )
+  }
   if (!page) {
     const staff = account.roles.some((role) => role !== 'researcher')
     return <Navigate replace to={staff ? '/admin' : '/researcher'} />
@@ -78,6 +88,12 @@ function Workspace({ page }: { page?: WorkspacePage }) {
       </AdminLayout>
     )
   }
+  if (allowed && page.to === '/admin/corrections')
+    return (
+      <Suspense fallback={<LoadingState label="正在加载纠错办理" />}>
+        <ReviewRoute />
+      </Suspense>
+    )
   if (!allowed) {
     return (
       <PublicLayout>

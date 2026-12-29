@@ -1,7 +1,10 @@
 import { createContext, useContext } from 'react'
 import type { Account, createSession } from './session'
 
-type State = Pick<ReturnType<typeof createSession>, 'authenticate' | 'logout' | 'api'> & {
+type State = Pick<
+  ReturnType<typeof createSession>,
+  'authenticate' | 'logout' | 'expire' | 'api'
+> & {
   account: Account | null
   expired: boolean
   loading: boolean

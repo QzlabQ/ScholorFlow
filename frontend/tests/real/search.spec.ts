@@ -236,6 +236,25 @@ test('按原快照逐页读取，条件变动和修改凭据返回 409', async (
   await expect(page.getByRole('link', { name: /星河检索旧论文/ })).toBeVisible()
 })
 
+test('五分钟后旧凭据失效，页面提供重新检索', async ({ page, request }) => {
+  const query = 'entity_type=achievement&q=星河检索&page_size=1'
+  const first = await (await request.get(`${origin}/api/v1/search?${query}`)).json()
+  const token = first.snapshot_token as string
+  sql(
+    `UPDATE scholar.search_snapshot SET created_at=now()-interval '6 minutes' WHERE id='${token}'`,
+  )
+  expect(
+    (await request.get(`${origin}/api/v1/search?${query}&page=2&snapshot_token=${token}`)).status(),
+  ).toBe(409)
+  await page.goto(`/?${query}&page=2&snapshot_token=${token}`)
+  await expect(page.getByRole('button', { name: '重新检索' })).toBeVisible()
+  await page.getByRole('button', { name: '重新检索' }).click()
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.get('page') === '1' && !url.searchParams.has('snapshot_token'),
+  )
+  await expect(page.getByRole('heading', { name: /共找到/ })).toContainText('共找到 2 项成果')
+})
+
 test('撤回后旧快照按当前公开范围重算，详情与提示不可见', async ({ request }) => {
   const query = 'entity_type=achievement&q=星河检索&sort=year_desc&page_size=1'
   const first = await (await request.get(`${origin}/api/v1/search?${query}`)).json()

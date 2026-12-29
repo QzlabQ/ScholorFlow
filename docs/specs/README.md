@@ -75,6 +75,8 @@ COL-08 的实现和测试分别位于 `backend/scholar-collection/src/main/java/
 
 ## 共同约定
 
+[REL-04 / #113](https://github.com/QzlabQ/ScholorFlow/issues/113) 的发布回退编排由 `scripts/release.py mock` 与 `scripts.test_release` 核对；`scripts/rehearse_recovery.py` 和 `scripts.test_rehearse_recovery` 在一次性 PostgreSQL 16 容器中检查备份恢复、撤回与账号停用的决定重放。演练范围及未验证的服务见 [Issue #113 检查点](issue113检查点.md)。
+
 [UI-21 / #98](https://github.com/QzlabQ/ScholorFlow/issues/98) 的真实服务回归入口为 `frontend/npm run test:real:search`，夹具见 `frontend/tests/real/search-fixture.sql`，浏览器脚本见 `frontend/tests/real/search.spec.ts`。它连接隔离的 PostgreSQL 16、Elasticsearch 7.10.2 和本机 HTTPS 网站，覆盖 T-07、T-08、T-24、T-29 中的搜索、分页、同名对象、撤回及服务故障；实测结果见 [Issue #98 检查点](issue98检查点.md)。
 
 [INT-07 / #101](https://github.com/QzlabQ/ScholorFlow/issues/101) 的真实浏览器入口为 `frontend/npm run test:real:import-review`，专用资源见 `deploy/local/compose.issue101.yaml`，脚本见 `frontend/tests/real/import-review.spec.ts`。它在隔离 PostgreSQL 16、Elasticsearch 7.10.2、实际 web 与 worker 上验证导入、拒绝明细、候选权限与版本、人工合并、审核公开、访客检索和重复导入。`MatchDecisionsIT` 验证成功撤销后的两端版本、出处分离与索引事项，`IndexSyncIT` 验证旧事项重投，`CollectionRunnerIT` 验证提交批次后的执行权接手；范围见 [Issue #101 检查点](issue101检查点.md)。

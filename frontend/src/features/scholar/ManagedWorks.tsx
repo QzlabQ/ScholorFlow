@@ -207,14 +207,15 @@ function ItemEditor({ owner, id, initial, close, done }: EditorProps & { initial
   const [review, show] = useState(false)
   const save = useSave<Item>(owner, done, async (uncertain) => {
     const latest = await findItem(owner, id)
+    if (!latest) throw new Error('暂未查到该展示项')
     if (
       uncertain &&
-      latest?.version === base?.version &&
-      latest?.display_text === base?.display_text &&
-      latest?.visibility === base?.visibility
+      base &&
+      latest.version === base.version &&
+      latest.display_text === base.display_text &&
+      latest.visibility === base.visibility
     )
       return true
-    if (!latest) throw new Error('展示项已不可用')
     if (text === (base?.display_text ?? '')) edit(latest.display_text)
     if (base && hidden === (base.visibility === 'private')) hide(latest.visibility === 'private')
     update(latest)

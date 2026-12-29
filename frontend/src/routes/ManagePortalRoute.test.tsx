@@ -23,6 +23,7 @@ function open(works = false, scenario = 'normal') {
   let item = { achievement_id: work, display_text: '代表作一', version: 2, visibility: 'public' }
   const writes: { url: string; body: unknown; key: string | null }[] = []
   let reads = 0
+  let delayed = scenario === 'new-delayed-applied'
   vi.stubEnv('VITE_API_MOCK', undefined)
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     if (url === '/api/v1/sessions/current') {
@@ -50,6 +51,10 @@ function open(works = false, scenario = 'normal') {
     if (init?.method === 'GET') {
       if (scenario === 'offline' && writes.length) throw new TypeError()
       if (url.endsWith('/settings')) return reply(settings)
+      if (writes.length && delayed) {
+        delayed = false
+        return reply({ items: [], total: 0, page: 1, page_size: 100, has_next: false })
+      }
       const items = scenario.startsWith('new') && !writes.length ? [] : [item]
       return reply({ items, total: items.length, page: 1, page_size: 10, has_next: false })
     }
@@ -211,4 +216,17 @@ it('无法核对时禁止保存和重放', async () => {
   await screen.findByText('重新核对')
   expect(screen.queryByText('重试原请求')).toBeNull()
   expect(screen.getByText('保存设置').closest('fieldset')?.disabled).toBe(true)
+})
+it('首次添加回执丢失且查询暂为空时只能核对，延迟读到展示项后不重发', async () => {
+  const writes = open(true, 'new-delayed-applied')
+  await fill('成果编号', work)
+  click('核对代表作')
+  await fill('代表作展示说明', '延迟可见')
+  click('保存展示项')
+  const check = await screen.findByText('重新核对')
+  expect(screen.queryByText('重试原请求')).toBeNull()
+  expect(screen.getByText('保存展示项').closest('fieldset')?.disabled).toBe(true)
+  fireEvent.click(check)
+  await screen.findByText(/最新展示项.*延迟可见/)
+  expect(writes).toHaveLength(1)
 })

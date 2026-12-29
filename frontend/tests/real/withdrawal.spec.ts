@@ -23,7 +23,7 @@ function docker(args: string[], input?: string) {
     input,
     env: { ...process.env, PGPASSWORD: password },
   })
-  if (result.status !== 0) throw new Error(`隔离数据库操作失败：${result.stderr.trim()}`)
+  if (result.status !== 0) throw new Error('隔离环境操作失败，请检查 Docker 服务和测试库配置')
   return result.stdout.trim()
 }
 
@@ -93,8 +93,10 @@ async function administrator(browser: Browser) {
 
 const es = 'http://127.0.0.1:29200'
 const alias = es + '/sf-achievement'
+// 来源配置只允许追加，临时机构和论文共用同一个测试来源。
+const sourceName = 'Issue104撤回联调'
 
-async function checkIsolation() {
+async function checkIsolation(request: APIRequestContext) {
   if (!password) throw new Error('需要 SF_REAL_DB_PASSWORD')
   for (const name of [container, 'scholarflow-issue104-search-test-1']) {
     expect(
@@ -105,6 +107,33 @@ async function checkIsolation() {
   expect((await (await fetch(es)).json()).cluster_name).toBe('scholarflow-test')
   expect(sql('SELECT current_database()')).toBe('scholarflow_test')
   expect(sql('SELECT count(*) FROM scholar.public_work')).toBe('0')
+
+  // 网站可能使用不同的连接配置。先从公开接口读回一次性机构，再允许写入业务样本。
+  const id = randomUUID()
+  const name = '联调哨兵' + publicMarker()
+  sql(`BEGIN;
+    INSERT INTO scholar.data_source(source_name,endpoint,license_note,verified_at,enabled)
+    VALUES ('${sourceName}','https://example.org/works','synthetic',now(),true)
+    ON CONFLICT (source_name) DO NOTHING;
+    INSERT INTO scholar.source_record(id,source_id,source_record_id,source_url,collected_at,last_seen_at,license_note,raw_ref,digest)
+    SELECT '${id}',id,'${id}','https://example.org/check',now(),now(),'synthetic','issue104/${id}',repeat('b',64)
+    FROM scholar.data_source WHERE source_name='${sourceName}';
+    INSERT INTO scholar.institution(id,name,is_public) VALUES ('${id}','${name}',true);
+    INSERT INTO scholar.profile_source(institution_id,record_id,display_allowed) VALUES ('${id}','${id}',true);
+    COMMIT;`)
+  try {
+    const response = await request.get('/api/v1/institutions/' + id, { maxRedirects: 0 })
+    const message = '网站后端必须连接 Issue #104 隔离数据库'
+    expect(response.status(), message).toBe(200)
+    const institution = (await response.json()).institution
+    expect(institution?.institution_id === id && institution.name === name, message).toBe(true)
+  } finally {
+    sql(`BEGIN;
+      DELETE FROM scholar.profile_source WHERE institution_id='${id}' AND record_id='${id}';
+      DELETE FROM scholar.institution WHERE id='${id}';
+      DELETE FROM scholar.source_record WHERE id='${id}';
+      COMMIT;`)
+  }
 }
 
 function seed() {
@@ -117,11 +146,8 @@ function seed() {
  SET LOCAL search_path=scholar,pg_catalog;
  SELECT set_config('sf.request_id',gen_random_uuid()::text,true),
  set_config('sf.system_actor','issue104-fixture',true),set_config('sf.reason','synthetic',true);
- WITH src AS (
- INSERT INTO data_source(source_name,endpoint,license_note,verified_at,enabled)
- VALUES ('${title}','https://example.org/works','synthetic',now(),true) RETURNING id
- ) INSERT INTO source_record(id,source_id,source_record_id,source_url,collected_at,last_seen_at,license_note,raw_ref,digest)
- SELECT '${record}',id,'${work}','https://example.org/works/shared',now(),now(),'synthetic','issue104/${work}',repeat('a',64) FROM src;
+ INSERT INTO source_record(id,source_id,source_record_id,source_url,collected_at,last_seen_at,license_note,raw_ref,digest)
+ SELECT '${record}',id,'${work}','https://example.org/works/shared',now(),now(),'synthetic','issue104/${work}',repeat('a',64) FROM data_source WHERE source_name='${sourceName}';
  INSERT INTO institution(id,name,is_public) VALUES ('${org}','联调大学',true);
  INSERT INTO achievement(id,type,title,title_normalized,primary_source_id,year,review_status,visibility)
  VALUES ('${work}','paper','${title}','${title}','${record}',2024,'reviewed','public');
@@ -220,7 +246,7 @@ async function block(value: boolean) {
 }
 
 test('E2E-10 索引保留旧文档时撤回合著论文，恢复后复查所有公开入口', async ({ browser, page }) => {
-  await checkIsolation()
+  await checkIsolation(page.request)
   const sample = seed()
   const { work, title } = sample
   const detail = await read(page.request, '/achievements/' + work)

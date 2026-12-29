@@ -22,6 +22,8 @@ class TestEntryTests(unittest.TestCase):
         self.assertEqual(integration[0][1][-2:], ["-DskipTests", "package"])
         self.assertNotIn("clean", integration[0][1], "构包不能清除前一步单测和覆盖率产物")
         coverage = {name: args for name, args, _ in all_steps}
+        self.assertLess(names.index("backend-integration"), names.index("operation-coverage"))
+        self.assertEqual(coverage["operation-coverage"][-1], "scripts/check_operations.py")
         self.assertIn("-N", coverage["jacoco-merge"])
         self.assertNotIn("-N", coverage["jacoco-report"])
 

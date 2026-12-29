@@ -49,6 +49,7 @@ class CorrectionsIT {
                 var app = database.start(WebApplication.class, storage, RoleDatabase.Role.WEB)) {
             mvc =
                     MockMvcBuilders.webAppContextSetup((WebApplicationContext) app)
+                            .alwaysDo(OperationEvidence::capture)
                             .addFilters(app.getBean(ApiFilter.class))
                             .build();
             mapper = app.getBean(ObjectMapper.class);
@@ -386,6 +387,7 @@ class CorrectionsIT {
             throws Exception {
         mvc =
                 MockMvcBuilders.webAppContextSetup((WebApplicationContext) app)
+                        .alwaysDo(OperationEvidence::capture)
                         .addFilters(app.getBean(ApiFilter.class))
                         .build();
         mapper = app.getBean(ObjectMapper.class);

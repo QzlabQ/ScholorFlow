@@ -39,6 +39,7 @@ class TaskQueriesIT {
         web = app.getBean(JdbcClient.class);
         mvc =
                 MockMvcBuilders.webAppContextSetup((WebApplicationContext) app)
+                        .alwaysDo(OperationEvidence::capture)
                         .addFilters(app.getBean(ApiFilter.class))
                         .build();
         collector = login("collector");

@@ -66,6 +66,7 @@ class PublicDetailsIT {
         mapper = context.getBean(ObjectMapper.class);
         mvc =
                 MockMvcBuilders.webAppContextSetup((WebApplicationContext) context)
+                        .alwaysDo(OperationEvidence::capture)
                         .addFilters(context.getBean(ApiFilter.class))
                         .build();
         catalog =
@@ -613,6 +614,7 @@ class PublicDetailsIT {
 
     @Test
     void invalidRequestsAndUnavailableSearchNeverReturnUnverifiedCandidates() throws Exception {
+        read("/domains?unknown=true", 400);
         read("/suggestions", 400);
         read("/suggestions?q=a&limit=101", 400);
         read("/achievements/bad-id", 400);

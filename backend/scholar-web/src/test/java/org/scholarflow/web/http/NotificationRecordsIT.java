@@ -63,6 +63,7 @@ class NotificationRecordsIT {
         mapper = context.getBean(ObjectMapper.class);
         mvc =
                 MockMvcBuilders.webAppContextSetup((WebApplicationContext) context)
+                        .alwaysDo(OperationEvidence::capture)
                         .addFilters(context.getBean(ApiFilter.class))
                         .build();
         admin = login("admin");

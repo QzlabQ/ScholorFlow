@@ -48,9 +48,17 @@ public class JdbcWorkReviews implements WorkReviews {
                 jdbc.sql(
                                 """
                 SELECT a.id,a.title,a.type,a.record_version,a.visibility,a.review_status,a.quality_flags,
-                       ARRAY(SELECT DISTINCT r.source_id FROM achievement_source x
-                             JOIN source_record r ON r.id=x.record_id
-                             WHERE x.achievement_id=a.id ORDER BY r.source_id) AS sources
+                       ARRAY(WITH RECURSIVE merged(id) AS (
+                           SELECT a.id
+                           UNION
+                           SELECT m.absorbed_id FROM merge_event m
+                           JOIN match_candidate c ON c.id=m.candidate_id
+                           JOIN merged parent ON parent.id=m.master_id
+                           WHERE c.entity_type='achievement' AND m.rollback_log_id IS NULL
+                       ) SELECT DISTINCT r.source_id FROM achievement_source x
+                         JOIN source_record r ON r.id=x.record_id
+                         WHERE x.achievement_id IN (SELECT id FROM merged)
+                         ORDER BY r.source_id) AS sources
                 """
                                         + FILTER
                                         + " ORDER BY a.updated_at DESC,a.id LIMIT :limit OFFSET :offset")
@@ -148,6 +156,20 @@ public class JdbcWorkReviews implements WorkReviews {
                 JOIN update_record u ON u.entity_type='achievement' AND u.entity_id=a.id AND u.to_version=a.record_version
                 JOIN achievement_source x ON x.achievement_id=a.id
                 WHERE a.id IN (:ids) AND x.record_id<>a.primary_source_id
+                UNION
+                SELECT u.id,x.record_id FROM achievement a
+                JOIN update_record u ON u.entity_type='achievement' AND u.entity_id=a.id AND u.to_version=a.record_version
+                JOIN achievement_source x ON x.achievement_id IN (
+                    WITH RECURSIVE merged(id) AS (
+                        SELECT a.id
+                        UNION
+                        SELECT m.absorbed_id FROM merge_event m
+                        JOIN match_candidate c ON c.id=m.candidate_id
+                        JOIN merged parent ON parent.id=m.master_id
+                        WHERE c.entity_type='achievement' AND m.rollback_log_id IS NULL
+                    ) SELECT id FROM merged WHERE id<>a.id
+                )
+                WHERE a.id IN (:ids)
                 """)
                 .param("ids", ids)
                 .update();
@@ -170,9 +192,17 @@ public class JdbcWorkReviews implements WorkReviews {
         var sources =
                 jdbc.sql(
                                 """
+                WITH RECURSIVE merged(id) AS (
+                    SELECT id FROM achievement WHERE id IN (:ids)
+                    UNION
+                    SELECT m.absorbed_id FROM merge_event m
+                    JOIN match_candidate c ON c.id=m.candidate_id
+                    JOIN merged parent ON parent.id=m.master_id
+                    WHERE c.entity_type='achievement' AND m.rollback_log_id IS NULL
+                )
                 SELECT enabled AND verified_at IS NOT NULL FROM data_source
                 WHERE id IN (SELECT r.source_id FROM source_record r JOIN achievement_source x ON x.record_id=r.id
-                             WHERE x.achievement_id IN (:ids))
+                             WHERE x.achievement_id IN (SELECT id FROM merged))
                 ORDER BY id FOR SHARE
                 """)
                         .param("ids", ids)

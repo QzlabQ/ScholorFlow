@@ -855,6 +855,10 @@ public class JdbcMatchDecisions implements MatchDecisions {
                     .update();
         }
         audit.prepareAchievement(auditCtx);
+        jdbc.sql("UPDATE achievement SET record_version=record_version+1 WHERE id=:id")
+                .param("id", absorbed)
+                .update();
+        audit.prepareAchievement(auditCtx);
         @SuppressWarnings("unchecked")
         List<String> kw = (List<String>) mf.get("keywords");
         @SuppressWarnings("unchecked")

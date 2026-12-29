@@ -4,8 +4,12 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.Mockito.*;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
@@ -15,6 +19,7 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -36,9 +41,11 @@ import org.scholarflow.collection.api.TaskLeases;
 import org.scholarflow.collection.api.TaskLeases.Lease;
 import org.scholarflow.collection.api.TaskQueries;
 import org.scholarflow.collection.infrastructure.CrossrefReader;
+import org.scholarflow.collection.infrastructure.JdbcBatchCommits;
 import org.scholarflow.collection.infrastructure.OpenAlexReader;
 import org.scholarflow.collection.infrastructure.ScheduledCollectionRunner;
 import org.scholarflow.common.api.AuditTrail;
+import org.scholarflow.common.api.AuditWriteException;
 import org.scholarflow.common.api.ObjectReference;
 import org.scholarflow.common.api.ObjectStorage;
 import org.scholarflow.common.api.Operator;
@@ -48,6 +55,7 @@ import org.scholarflow.notification.infrastructure.AuditConfiguration;
 import org.scholarflow.processing.api.MatchDecisions;
 import org.scholarflow.processing.api.RecordCleaner;
 import org.scholarflow.processing.api.WorkReviews;
+import org.scholarflow.processing.api.WorkWriter;
 import org.scholarflow.processing.infrastructure.JdbcMatchDecisions;
 import org.scholarflow.processing.infrastructure.JdbcWorkReviews;
 import org.scholarflow.search.api.PublicDetails;
@@ -58,6 +66,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** COL-10 端到端调度集成测试：覆盖 full/incremental/file 三种模式、区间重叠、编号复查、空批次、停止后重跑、数量汇总与 T-26。 */
@@ -230,6 +239,190 @@ class CollectionRunnerIT {
         runOnce(crRunner, crInc);
         assertThat(queries.getTask(crInc).orElseThrow().summary().counts().duplicateCount())
                 .isEqualTo(1);
+    }
+
+    // QA-04 / T-20、T-25。对同一个任务连续注入故障，避免把重新导入误判为断点恢复。
+    @Test
+    void resumesFromCommittedPageAfterStorageFailureRollbackAndWorkerExit() throws Exception {
+        UUID source = createSource("D01 OpenAlex 作品", "https://api.openalex.org/works", "CC0");
+        UUID task = enqueueTask(source, "recovery", "full", "{\"year_from\":2020}", null, null);
+        var cursors = new ArrayList<String>();
+        var originals = new ArrayList<ObjectReference>();
+        var runner = recoveryRunner(cursors, originals);
+        var initial = leases.claim().orElseThrow();
+        var failure =
+                assertThrows(
+                        CollectionFailure.class,
+                        () -> runner.run(initial, () -> leases.active(initial)));
+        assertThat(failure.failure().kind()).isEqualTo(TaskLeases.FailureKind.NETWORK);
+        assertThat(leases.fail(initial, failure.failure())).isTrue();
+        assertThat(originals).hasSize(1);
+        assertFirstPageOnly(task);
+
+        var retry = claimRetry(task, "c2");
+        // 只在隔离测试库拒绝下一次批次审计。此时原件已保存，正式变更必须一起回滚。
+        try (var connection = database.openMigrationConnection();
+                var sql = connection.createStatement()) {
+            sql.execute(
+                    "ALTER TABLE audit_log ADD CONSTRAINT reject_batch CHECK (action <> 'commit_batch') NOT VALID");
+            try {
+                assertThatThrownBy(() -> runner.run(retry, () -> leases.active(retry)))
+                        .isInstanceOf(AuditWriteException.class);
+            } finally {
+                sql.execute("ALTER TABLE audit_log DROP CONSTRAINT reject_batch");
+            }
+        }
+        assertThat(originals).hasSize(2);
+        var second = originals.getLast();
+        assertThat(second).isNotEqualTo(originals.getFirst());
+        byte[] saved;
+        try (var raw = storage.open(second)) {
+            saved = raw.readAllBytes();
+        }
+        assertThat(new String(saved, UTF_8)).contains("https://openalex.org/W2");
+        assertThat(leases.fail(retry)).isTrue();
+        assertFirstPageOnly(task);
+
+        var interrupted = claimRetry(task, "c2");
+        runner.run(interrupted, () -> leases.active(interrupted));
+        assertThat(originals).hasSize(3);
+        assertThat(originals.getLast()).isEqualTo(second);
+        try (var raw = storage.open(second)) {
+            assertThat(raw.readAllBytes()).isEqualTo(saved);
+        }
+        var last = commits.latest(interrupted).orElseThrow();
+        assertThat(last.number()).isEqualTo(2);
+        assertThat(last.next()).isNull();
+
+        // 末批已提交，进程在确认任务成功前退出，不再续期。
+        assertThat(
+                        db.sql(
+                                        """
+                UPDATE collection_task SET lease_until=clock_timestamp()+interval '1 second'
+                WHERE id=? AND lease_id=?
+                """)
+                                .params(task, interrupted.leaseId())
+                                .update())
+                .isOne();
+        await().atMost(Duration.ofSeconds(8)).until(leases::recoverOne);
+        var successor = claimRetry(task, null);
+        assertThat(commits.latest(successor)).contains(last);
+        assertThat(leases.complete(interrupted)).isFalse();
+        var stale =
+                new BatchCommits.Batch(interrupted, UUID.randomUUID(), 3, null, "stale", List.of());
+        assertThatThrownBy(() -> commits.commit(stale)).isInstanceOf(BatchCommits.Conflict.class);
+        runner.run(successor, () -> leases.active(successor));
+        assertThat(leases.complete(successor)).isTrue();
+
+        assertThat(cursors).containsExactly("*", "c2", "c2", "c2");
+        assertThat(
+                        db.sql(
+                                        "SELECT lease_id FROM task_attempt WHERE task_id=? AND ended_at IS NOT NULL ORDER BY retry_count")
+                                .param(task)
+                                .query(UUID.class)
+                                .list())
+                .doesNotHaveDuplicates()
+                .containsExactly(
+                        initial.leaseId(),
+                        retry.leaseId(),
+                        interrupted.leaseId(),
+                        successor.leaseId());
+        var summary = queries.getTask(task).orElseThrow().summary();
+        assertThat(summary.state()).isEqualTo("success");
+        assertThat(summary.retryCount()).isEqualTo(3);
+        assertThat(summary.counts().processedCount()).isEqualTo(2);
+        assertThat(summary.counts().acceptedCount()).isEqualTo(2);
+        assertThat(db.sql("SELECT count(*) FROM achievement").query(Integer.class).single())
+                .isEqualTo(2);
+        assertThat(db.sql("SELECT raw_ref FROM source_record").query(String.class).list())
+                .containsExactlyInAnyOrder(originals.getFirst().key(), second.key());
+    }
+
+    private Lease claimRetry(UUID task, String checkpoint) {
+        assertThat(
+                        db.sql(
+                                        "UPDATE collection_task SET next_run_at=clock_timestamp() WHERE id=? AND state='retry'")
+                                .param(task)
+                                .update())
+                .isOne();
+        var next = leases.claim().orElseThrow();
+        assertThat(next.taskId()).isEqualTo(task);
+        assertThat(next.checkpoint()).isEqualTo(checkpoint);
+        return next;
+    }
+
+    private void assertFirstPageOnly(UUID task) {
+        assertThat(
+                        db.sql("SELECT checkpoint FROM collection_task WHERE id=?")
+                                .param(task)
+                                .query(String.class)
+                                .single())
+                .isEqualTo("c2");
+        assertThat(queries.getTask(task).orElseThrow().summary().counts().processedCount()).isOne();
+        for (String table :
+                List.of("processing_batch", "source_record", "achievement", "update_record"))
+            assertThat(db.sql("SELECT count(*) FROM " + table).query(Integer.class).single())
+                    .as(table)
+                    .isOne();
+    }
+
+    private CollectionRunner recoveryRunner(List<String> cursors, List<ObjectReference> originals)
+            throws IOException {
+        var objects = mock(ObjectStorage.class, delegatesTo(storage));
+        var writes = new AtomicInteger();
+        doAnswer(
+                        invocation -> {
+                            if (writes.incrementAndGet() == 2)
+                                throw new IOException("storage unavailable");
+                            var ref =
+                                    storage.put(
+                                            invocation.getArgument(0),
+                                            invocation.getArgument(1),
+                                            invocation.getArgument(2));
+                            originals.add(ref);
+                            return ref;
+                        })
+                .when(objects)
+                .put(anyString(), any(), anyString());
+        var batches =
+                new JdbcBatchCommits(
+                        db,
+                        app.getBean(PlatformTransactionManager.class),
+                        leases,
+                        objects,
+                        app.getBean(WorkWriter.class),
+                        app.getBean(AuditTrail.class));
+        return new ScheduledCollectionRunner(
+                db,
+                (lease, uri, headers) -> {
+                    String cursor =
+                            Arrays.stream(uri.getQuery().split("&"))
+                                    .filter(part -> part.startsWith("cursor="))
+                                    .findFirst()
+                                    .orElseThrow()
+                                    .substring("cursor=".length());
+                    cursors.add(cursor);
+                    return ok(
+                            switch (cursor) {
+                                case "*" ->
+                                        """
+                                {"meta":{"next_cursor":"c2"},"results":[
+                                  {"id":"https://openalex.org/W1","title":"First paper","publication_year":2024,"authorships":[{"author":{"display_name":"林甲"}}]}]}""";
+                                case "c2" ->
+                                        """
+                                {"meta":{"next_cursor":null},"results":[
+                                  {"id":"https://openalex.org/W2","title":"Second paper","publication_year":2025,"authorships":[{"author":{"display_name":"周乙"}}]}]}""";
+                                default -> throw new AssertionError("未预期的分页位置");
+                            });
+                },
+                batches,
+                storage,
+                cleaner,
+                openAlex,
+                crossref,
+                indexSync,
+                "fixture",
+                Clock.systemUTC());
     }
 
     @Test

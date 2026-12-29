@@ -15,12 +15,17 @@ import org.scholarflow.notification.infrastructure.AuditConfiguration;
 import org.scholarflow.processing.api.MatchDecisions;
 import org.scholarflow.processing.infrastructure.JdbcMatchDecisions;
 import org.scholarflow.search.api.IndexKind;
+import org.scholarflow.search.api.PublicSearch;
+import org.scholarflow.search.api.SearchRequest;
+import org.scholarflow.search.infrastructure.JdbcPublicSearch;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.client.RestClientException;
 
 class IndexSyncIT extends IndexFixture {
     @Test
@@ -237,6 +242,90 @@ class IndexSyncIT extends IndexFixture {
                                 .query(Integer.class)
                                 .single())
                 .isOne();
+    }
+
+    // QA-04 / T-11、T-16、T-24。读写恢复后先查旧索引，再处理撤回和迟到的旧写入。
+    @Test
+    void withdrawalSurvivesSearchOutageAndRepeatedSync() throws Exception {
+        var withdrawn = paper(2024, "https://example.invalid/withdrawn", "Recovery108 A");
+        var retained = paper(2024, "https://example.invalid/retained", "Recovery108 B");
+        assertThat(sync.processNext()).isEqualTo(DONE);
+        assertThat(sync.processNext()).isEqualTo(DONE);
+        assertThat(hits(ACHIEVEMENT, withdrawn).size()).isOne();
+        try (var connection = database.openConnection(RoleDatabase.Role.WEB)) {
+            var web = new SingleConnectionDataSource(connection, true);
+            var search =
+                    new JdbcPublicSearch(
+                            reader, JdbcClient.create(web), new JdbcTransactionManager(web));
+            var before = search.page(recoveryQuery(null)).orElseThrow();
+            assertThat(before.path("total").asInt()).isEqualTo(2);
+            var snapshot = UUID.fromString(before.path("snapshot_token").asString());
+
+            String settings = "/" + ACHIEVEMENT.alias() + "/_settings";
+            request("PUT", settings, "{\"index.blocks.read\":true,\"index.blocks.write\":true}");
+            try {
+                visibility(withdrawn, "private");
+                assertThat(sync.processNext()).isEqualTo(FAILED);
+                assertThatThrownBy(() -> search.page(recoveryQuery(null)))
+                        .isInstanceOf(RestClientException.class);
+                assertOnlyRetained(search, snapshot, retained);
+            } finally {
+                request(
+                        "PUT",
+                        settings,
+                        "{\"index.blocks.read\":false,\"index.blocks.write\":false}");
+            }
+
+            // 此时旧文档仍命中，公开页必须根据正式库排除它。
+            assertThat(hits(ACHIEVEMENT, withdrawn).size()).isOne();
+            assertOnlyRetained(search, null, retained);
+            UUID removal = task(withdrawn, 2);
+            assertThat(
+                            jdbc.sql(
+                                            "UPDATE index_task SET ready_at=now() WHERE update_id=? AND state='failed' AND attempts=1")
+                                    .param(removal)
+                                    .update())
+                    .isOne();
+            assertThat(sync.processNext()).isEqualTo(DONE);
+            assertThat(hits(ACHIEVEMENT, withdrawn).size()).isZero();
+            assertThat(
+                            jdbc.sql(
+                                            "UPDATE index_task SET state='pending',ready_at=now() WHERE update_id=? AND state='done' AND attempts=2")
+                                    .param(removal)
+                                    .update())
+                    .isOne();
+            assertThat(sync.processNext()).isEqualTo(DONE);
+            replayObsolete(task(withdrawn, 1));
+            assertThat(sync.processNext()).isEqualTo(IDLE);
+            assertThat(hits(ACHIEVEMENT, withdrawn).size()).isZero();
+            assertOnlyRetained(search, null, retained);
+            assertOnlyRetained(search, snapshot, retained);
+        }
+    }
+
+    private SearchRequest recoveryQuery(UUID snapshot) {
+        return new SearchRequest(
+                ACHIEVEMENT,
+                "recovery108",
+                Set.of(),
+                null,
+                null,
+                Set.of(),
+                Set.of(),
+                Set.of(),
+                SearchRequest.Sort.relevance,
+                1,
+                20,
+                snapshot);
+    }
+
+    private void assertOnlyRetained(PublicSearch search, UUID snapshot, UUID retained) {
+        var page = search.page(recoveryQuery(snapshot)).orElseThrow();
+        assertThat(page.path("total").asInt()).isOne();
+        assertThat(page.path("items").size()).isOne();
+        assertThat(page.at("/items/0/achievement_id").asString()).isEqualTo(retained.toString());
+        assertThat(page.at("/facets/year/0/count").asInt()).isOne();
+        if (snapshot != null) assertThat(page.path("visibility_changed").asBoolean()).isTrue();
     }
 
     @Test

@@ -2,7 +2,7 @@
 
 ## 测量入口与环境
 
-本任务按 [MOD-03](MOD-03.md)、[MOD-04](MOD-04.md) 和 [T-18](验收场景.md#检索与统计) 接通 `scripts/dev.ps1 test performance` 与 `scripts/dev.sh test performance`。两者调用同一 Python 入口，再运行 `tests/performance/` 中的 k6 脚本和固定查询集。请求使用 OpenAPI 已定义的公开 `GET /search` 与 `GET /statistics`，不新增业务接口；检索限定 `entity=achievement`，并组合关键词、年份、机构和成果类型，统计使用相应的公开筛选条件。查询集版本随代码提交，测试时记录完整条件组合和各条件的实际请求数。
+本任务按 [MOD-03](MOD-03.md)、[MOD-04](MOD-04.md) 和 [T-18](验收场景.md#检索与统计) 接通 `scripts/dev.ps1 test performance` 与 `scripts/dev.sh test performance`。两者调用同一 Python 入口，再运行 `tests/performance/` 中的 k6 脚本和固定查询集。请求使用 OpenAPI 已定义的公开 `GET /search` 与 `GET /statistics`，不新增业务接口；检索限定 `entity_type=achievement`，并组合关键词、年份、机构和成果类型，统计使用相应的公开筛选条件。查询集版本随代码提交，测试时记录完整条件组合和各条件的实际请求数。
 
 性能测试使用明确指定的独立本机 PostgreSQL 16、Elasticsearch 7.10.2 和网站服务。启动前核对数据库名、容器项目、服务地址与运行配置，拒绝开发库、演示库、云端地址及无法辨明归属的服务；不调用清空现有数据的命令。现有 `scripts/data/seed.py` 只允许向本机 `local` 开发库写入，因此需为性能环境增加独立且受保护的样本准备入口，复用 `performance` 生成、校验与索引同步能力。导入后从正式公开资料去重计数，再经公开检索核实至少 10,000 项实际可检索成果；资料量不足、索引尚未完成或检索与正式库不一致时停止正式测量。性能集的 10,001 份原件预期形成 10,000 项公开成果，实际数量以目标环境核验为准。
 
@@ -22,3 +22,11 @@
 ## 确认记录
 
 - 2026-12-29：CodeAstronauth 认领 Issue #107，写明测量入口、隔离环境及首批正反例，等待人工确认后实施。
+- 2026-12-29：用户确认“通过，按检查点继续实现”。
+
+## 实施与本机验证
+
+- `scripts/dev_env.py` 接入 `test performance`，`scripts/performance.py` 核对独立容器归属、数据库身份、公开成果、索引及接口数量，再驱动 `tests/performance/query.js` 和固定查询集。`scripts/data/seed.py --performance` 只接受当前工作树的 `scholarflow-performance` 测试容器和 `performance` 样本，重复执行沿用同一导入回执。随机凭据只保存在忽略目录 `.local/performance/`。
+- 2026-12-29 在本机 Docker Desktop、PostgreSQL 16.16、Elasticsearch 7.10.2 与真实网站服务上导入 10,001 份原件，得到 10,000 项去重公开成果。正式库、索引和公开检索均为 10,000 项，未完成索引待办为 0；统计样本数为 10,000。抽查前两页共 40 项无重复，类型分组为论文 7,000、专利 1,200、项目 1,200、奖励 600。
+- k6 三轮各以 10 位虚拟用户预热 30 秒，再分别完成检索 200 次与统计 200 次。检索 P95 为 477.95、339.32、404.99 毫秒；统计 P95 为 42.55、6.69、12.02 毫秒，各组失败均为 0。原始请求和汇总保存在 `.local/test-runs/performance/20261229T021726Z-d4c4743b/`，报告标为本地预演。课程部署环境的实际主机、RDS、CSS 和客户端路径尚未复测，云端目标待另行验证。
+- `python scripts/check_design.py` 通过；隔离 Python 环境的 `unittest discover -s scripts -p test_*.py` 共 130 项通过、2 项按现有条件跳过；样本导入保护测试 4 项通过；Temurin 21 构建网站通过。

@@ -399,7 +399,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Manage the local ScholarFlow environment.")
     parser.add_argument("command", choices=("doctor", "init", "search-init", "migrate", "seed",
                                          "up", "web", "worker", "frontend", "start", "logs", "stop", "reset", "check", "test"))
-    parser.add_argument("test_kind", nargs="?", choices=("unit", "integration", "e2e", "all"))
+    parser.add_argument("test_kind", nargs="?", choices=("unit", "integration", "e2e", "all", "performance"))
     parser.add_argument("--config-only", action="store_true", help="init: skip dependency installation")
     args = sys.argv[1:] if argv is None else argv
     if args[:1] == ["seed"]:
@@ -408,7 +408,7 @@ def main(argv: list[str] | None = None) -> int:
                                 ROOT / "scripts/data/seed.py", *args[1:]])
     arguments = parser.parse_args(args)
     if arguments.command == "test" and not arguments.test_kind:
-        parser.error("test requires unit, integration, e2e or all")
+        parser.error("test requires unit, integration, e2e, all or performance")
     if arguments.command != "test" and arguments.test_kind:
         parser.error("test kind is only valid with test")
     if arguments.config_only and arguments.command != "init":
@@ -416,6 +416,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if arguments.command in ("check", "test"):
+            if arguments.command == "test" and arguments.test_kind == "performance":
+                from performance import run
+                return run()
             from test_entry import run
             return run(arguments.command, arguments.test_kind)
         if arguments.command == "init":

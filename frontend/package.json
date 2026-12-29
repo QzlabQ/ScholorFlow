@@ -22,6 +22,7 @@
     "test": "vitest run",
     "test:real:claims": "playwright test --config playwright.real.config.ts claims.spec.ts",
     "test:real:corrections": "playwright test --config playwright.real.config.ts corrections.spec.ts",
+    "test:real:statistics": "playwright test --config playwright.real.config.ts statistics.spec.ts",
     "test:coverage": "vitest run --coverage",
     "test:real:search": "playwright test -c playwright.search.config.ts",
     "test:real:import-review": "playwright test -c playwright.import-review.config.ts",

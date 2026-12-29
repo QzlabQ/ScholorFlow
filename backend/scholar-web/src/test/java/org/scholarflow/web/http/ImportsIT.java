@@ -44,6 +44,7 @@ class ImportsIT {
                 var workerConnection = db.openConnection(RoleDatabase.Role.WORKER)) {
             MockMvc mvc =
                     MockMvcBuilders.webAppContextSetup((WebApplicationContext) app)
+                            .alwaysDo(OperationEvidence::capture)
                             .addFilters(app.getBean(ApiFilter.class))
                             .build();
             ObjectMapper mapper = app.getBean(ObjectMapper.class);

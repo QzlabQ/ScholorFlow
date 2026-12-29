@@ -44,6 +44,7 @@ class PortalManagementIT {
         mapper = app.getBean(ObjectMapper.class);
         mvc =
                 MockMvcBuilders.webAppContextSetup((WebApplicationContext) app)
+                        .alwaysDo(OperationEvidence::capture)
                         .addFilters(app.getBean(ApiFilter.class))
                         .build();
     }
@@ -240,6 +241,9 @@ class PortalManagementIT {
         String add = "{\"expected_version\":0,\"visibility\":\"public\",\"display_text\":\"说明\"}";
         write(owner, put(path), UUID.randomUUID(), add, 200);
         write(other, put(root + second[1] + "/items/" + work), UUID.randomUUID(), add, 200);
+        String items = root + first[1] + "/items";
+        assertThat(read(get(items), 401).has("items")).isFalse();
+        assertThat(read(get(items).cookie(other.cookie()), 403).has("items")).isFalse();
         assertThat(
                         read(get(root + first[1] + "/items").cookie(owner.cookie()), 200)
                                 .path("total")

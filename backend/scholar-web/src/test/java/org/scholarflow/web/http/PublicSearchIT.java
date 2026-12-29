@@ -87,6 +87,7 @@ class PublicSearchIT {
                 MockMvcBuilders.standaloneSetup(
                                 new SearchController(new JdbcPublicSearch(reader, jdbc, manager)))
                         .setControllerAdvice(new ApiAdvice(json))
+                        .alwaysDo(OperationEvidence::capture)
                         .addFilters(new ApiFilter(json, new SearchHealthIndicator(reader)))
                         .build();
     }
@@ -239,6 +240,7 @@ class PublicSearchIT {
         var offline =
                 MockMvcBuilders.standaloneSetup(new SearchController(search))
                         .setControllerAdvice(new ApiAdvice(json))
+                        .alwaysDo(OperationEvidence::capture)
                         .addFilters(new ApiFilter(json, new SearchHealthIndicator(reader)))
                         .build();
         for (String q : List.of("q=private", "q=unmatched&snapshot_token=" + token)) {

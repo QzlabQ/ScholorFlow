@@ -8,6 +8,9 @@ import jakarta.servlet.http.Cookie;
 import java.nio.file.Path;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import org.scholarflow.auth.api.Accounts;
@@ -22,6 +25,7 @@ import org.scholarflow.web.security.CsrfTokens;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
@@ -47,6 +51,7 @@ class TaskCommandsIT {
         mapper = app.getBean(ObjectMapper.class);
         mvc =
                 MockMvcBuilders.webAppContextSetup((WebApplicationContext) app)
+                        .alwaysDo(OperationEvidence::capture)
                         .addFilters(app.getBean(ApiFilter.class))
                         .build();
         collector = login("collector");
@@ -89,20 +94,24 @@ class TaskCommandsIT {
                 .strip();
     }
 
+    private MockHttpServletResponse postCommand(Client client, String path, UUID key, String body)
+            throws Exception {
+        return mvc.perform(
+                        post("https://localhost:443" + ROOT + path)
+                                .secure(true)
+                                .cookie(client.cookie())
+                                .header("Origin", "https://localhost")
+                                .header("X-CSRF-Token", client.csrf())
+                                .header("Idempotency-Key", key.toString())
+                                .contentType("application/json")
+                                .content(body))
+                .andReturn()
+                .getResponse();
+    }
+
     private JsonNode send(Client client, String path, UUID key, String body, int status)
             throws Exception {
-        var response =
-                mvc.perform(
-                                post("https://localhost:443" + ROOT + path)
-                                        .secure(true)
-                                        .cookie(client.cookie())
-                                        .header("Origin", "https://localhost")
-                                        .header("X-CSRF-Token", client.csrf())
-                                        .header("Idempotency-Key", key.toString())
-                                        .contentType("application/json")
-                                        .content(body))
-                        .andReturn()
-                        .getResponse();
+        var response = postCommand(client, path, key, body);
         var json = mapper.readTree(response.getContentAsByteArray());
         assertThat(response.getStatus()).as("%s %s", path, json).isEqualTo(status);
         if (status == 202) {
@@ -123,6 +132,50 @@ class TaskCommandsIT {
                 UUID.randomUUID(),
                 "{\"expected_version\":" + version + "}",
                 status);
+    }
+
+    @Test
+    void concurrentStopsCommitOneVersionAndOnlyCollectorCanReplay() throws Exception {
+        var created =
+                send(
+                        collector,
+                        "",
+                        UUID.randomUUID(),
+                        draft(source(), "full", "{\"year_from\":2020}"),
+                        202);
+        UUID id = UUID.fromString(created.path("task_id").asString());
+        String path = "/" + id + "/stop-requests";
+        String body = "{\"expected_version\":1}";
+        UUID first = UUID.randomUUID(), second = UUID.randomUUID();
+        var start = new CyclicBarrier(2);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var left =
+                    pool.submit(
+                            () -> {
+                                start.await(10, TimeUnit.SECONDS);
+                                return postCommand(collector, path, first, body).getStatus();
+                            });
+            var right =
+                    pool.submit(
+                            () -> {
+                                start.await(10, TimeUnit.SECONDS);
+                                return postCommand(collector, path, second, body).getStatus();
+                            });
+            int a = left.get(20, TimeUnit.SECONDS), b = right.get(20, TimeUnit.SECONDS);
+            assertThat(new int[] {a, b}).containsExactlyInAnyOrder(202, 409);
+            UUID winner = a == 202 ? first : second;
+            send(reader, path, winner, body, 403);
+            var replay = send(collector, path, winner, body, 202);
+            assertThat(replay.path("version").asLong()).isEqualTo(2);
+            assertThat(replay.path("state").asString()).isEqualTo("stopped");
+        }
+        assertThat(
+                        web.sql(
+                                        "SELECT version FROM collection_task WHERE id=? AND state='stopped'")
+                                .param(id)
+                                .query(Long.class)
+                                .single())
+                .isEqualTo(2);
     }
 
     @Test

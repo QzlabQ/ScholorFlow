@@ -79,6 +79,7 @@ def steps(command: str, kind: str | None = None) -> list[tuple[str, list[str], P
         ("jacoco-merge", [_maven(), "-B", "-ntp", "-N", "jacoco:merge"], BACKEND),
         ("jacoco-report", [_maven(), "-B", "-ntp", f"-Djacoco.dataFile={BACKEND / 'target/jacoco.exec'}", "jacoco:report"], BACKEND),
         ("backend-coverage", [python, "scripts/check_backend_coverage.py"], ROOT),
+        ("operation-coverage", [python, "scripts/check_operations.py"], ROOT),
     ]
     if command == "check":
         return check
@@ -171,7 +172,8 @@ def run(command: str, kind: str | None = None) -> int:
         report["steps"].append(entry)
         print(f"{entry['status']}: {name}")
     coverage_paths = {"frontend-unit": FRONTEND / "coverage/index.html",
-                      "backend-coverage": BACKEND / "target/coverage.md"}
+                      "backend-coverage": BACKEND / "target/coverage.md",
+                      "operation-coverage": BACKEND / "target/operations.md"}
     passed_steps = {step["name"] for step in report["steps"] if step["status"] == "passed"}
     report["coverage_reports"] = [str(path) for name, path in coverage_paths.items()
                                   if name in passed_steps and path.is_file()]

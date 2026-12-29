@@ -48,6 +48,7 @@ class ApiContractTest {
         context = database.start(Fixture.class, storage, RoleDatabase.Role.WEB);
         mvc =
                 MockMvcBuilders.webAppContextSetup((WebApplicationContext) context)
+                        .alwaysDo(OperationEvidence::capture)
                         .addFilters(context.getBean(ApiFilter.class))
                         .build();
     }
@@ -174,6 +175,14 @@ class ApiContractTest {
                                 .content("{\"login_name\":\"sample\",\"password\":\"sample\"}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+    }
+
+    @Test
+    void invalidRequestIdDoesNotIssueCsrfToken() throws Exception {
+        mvc.perform(get(SESSIONS + "/csrf").secure(true).header("X-Request-Id", "invalid"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.csrf_token").doesNotExist())
+                .andExpect(header().doesNotExist("Set-Cookie"));
     }
 
     private static final String SESSIONS = "https://localhost:443/api/v1/sessions";
@@ -303,6 +312,20 @@ class ApiContractTest {
                 .andExpect(status().isNoContent());
         for (var cookie : java.util.List.of(first, second)) {
             mvc.perform(get(current).cookie(cookie)).andExpect(status().isUnauthorized());
+        }
+    }
+
+    @Test
+    void guestCannotLogOutDevicesEvenWithValidGuestCsrf() throws Exception {
+        for (String path : java.util.List.of(SESSIONS, SESSIONS + "/current")) {
+            mvc.perform(
+                            delete(path)
+                                    .secure(true)
+                                    .cookie(guestCookie())
+                                    .header("Origin", "https://localhost")
+                                    .header("X-CSRF-Token", csrf()))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(header().doesNotExist("Set-Cookie"));
         }
     }
 

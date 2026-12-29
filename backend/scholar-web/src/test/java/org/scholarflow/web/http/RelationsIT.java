@@ -35,9 +35,13 @@ class RelationsIT {
             root =
                     "http://127.0.0.1:"
                             + app.getEnvironment().getRequiredProperty("local.server.port")
-                            + "/api/v1/statistics/";
+                            + "/api/v1/statistics";
             mapper = app.getBean(ObjectMapper.class);
             seedWorks(setup, seed);
+            var summary = get(client, "?metric=achievement_count&dimensions=year", 200);
+            assertThat(summary.path("sample_count").asInt()).isOne();
+            assertThat(get(client, "?metric=achievement_count", 400).get("code").asString())
+                    .isEqualTo("INVALID_INPUT");
             var ranks = get(client, "institutions?type=paper&year_from=2021", 200);
             assertThat(ranks.get("sample_count").intValue()).isOne();
             assertThat(ranks.get("unassigned_count").intValue()).isZero();
@@ -152,9 +156,12 @@ class RelationsIT {
     }
 
     private JsonNode get(HttpClient client, String path, int status) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create(root + path)).build();
+        var request =
+                HttpRequest.newBuilder(URI.create(root + (path.startsWith("?") ? "" : "/") + path))
+                        .build();
         var response = client.send(request, HttpResponse.BodyHandlers.ofString());
         assertThat(response.statusCode()).as(path).isEqualTo(status);
+        OperationEvidence.record("GET", request.uri().getPath(), response.statusCode());
         assertThat(response.headers().firstValue("X-Schema-Version")).contains("1.0");
         assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
         var body = mapper.readTree(response.body());

@@ -82,6 +82,7 @@ jobs:
             frontend/coverage/
             frontend/test-results/
             backend/target/coverage.md
+            backend/target/operations.md
             backend/scholar-*/target/site/jacoco/
           if-no-files-found: error
           retention-days: 14

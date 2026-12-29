@@ -1,0 +1,15 @@
+{
+  "version": "1",
+  "search": [
+    {"id": "keyword-paper", "params": "entity_type=achievement&q=%E6%9C%BA%E5%99%A8%E5%AD%A6%E4%B9%A0&type=paper&page_size=20"},
+    {"id": "year-patent", "params": "entity_type=achievement&year_from=2023&year_to=2024&type=patent&page_size=20"},
+    {"id": "keyword-year-project", "params": "entity_type=achievement&q=%E6%95%99%E5%AD%A6&year_from=2022&year_to=2025&type=project&page_size=20"},
+    {"id": "institution-award", "params": "entity_type=achievement&type=award&institution_id={institution_id}&page_size=20"}
+  ],
+  "statistics": [
+    {"id": "year-all", "params": "metric=achievement_count&dimensions=year"},
+    {"id": "type-years", "params": "metric=achievement_count&dimensions=type&year_from=2022&year_to=2025"},
+    {"id": "institution-paper", "params": "metric=achievement_count&dimensions=institution&type=paper&institution_id={institution_id}"},
+    {"id": "year-project", "params": "metric=achievement_count&dimensions=year&type=project&year_from=2020&year_to=2025"}
+  ]
+}

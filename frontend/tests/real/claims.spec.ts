@@ -2,6 +2,8 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { expect, test, type Browser, type BrowserContext } from '@playwright/test'
 
+import { publicMarker } from './public-marker'
+
 const origin = process.env.SF_REAL_BASE_URL ?? 'https://localhost:5173'
 const container = process.env.SF_REAL_DB_CONTAINER ?? ''
 const password = process.env.SF_REAL_DB_PASSWORD ?? ''
@@ -55,7 +57,7 @@ function sql(statement: string) {
 }
 
 function portal() {
-  const marker = randomUUID().slice(0, 8)
+  const marker = publicMarker()
   const name = `联调学者${marker}`
   const id = sql(`WITH source AS (
     INSERT INTO scholar.data_source(source_name,endpoint,license_note)
@@ -175,59 +177,68 @@ test.beforeAll(async ({ browser }) => {
   }
 })
 
+async function approvePortal(
+  target: ReturnType<typeof portal>,
+  applicant: Account,
+  approver: Account,
+) {
+  const portalResponse = await applicant.context.request.get(
+    `${origin}/api/v1/portals/${target.id}`,
+  )
+  expect(portalResponse.status(), await portalResponse.text()).toBe(200)
+  const page = await applicant.context.newPage()
+  await page.goto(`/researcher/claims?portal_id=${target.id}`)
+  await expect(page.getByText(`学者：${target.name}`)).toBeVisible()
+  await page.getByRole('button', { name: '建立认领草稿' }).click()
+  await page.getByLabel('申请说明').fill('本人任职于示例大学，机构主页列出相关研究经历。')
+  await page.getByLabel('机构个人主页').fill('https://example.org/people/issue99')
+  await page.getByLabel('我确认提交的材料真实，并同意人工核验。').check()
+  await page.getByRole('button', { name: '确认并提交申请' }).click()
+  await expect(page.getByText(/申请已受理，编号/)).toBeVisible()
+  const id = assertUuid(new URL(page.url()).searchParams.get('application_id') ?? '')
+  advance(id)
+
+  const review = await approver.context.newPage()
+  await review.goto('/admin/claims')
+  await review.getByRole('button', { name: new RegExp(target.name) }).click()
+  await expect(review.getByText('状态 reviewing')).toBeVisible()
+  await review.getByRole('checkbox', { name: '已核验证据' }).check()
+  await review.getByRole('button', { name: '批准', exact: true }).click()
+  await review
+    .getByRole('dialog', { name: '确认审核决定' })
+    .getByRole('button', { name: '确认提交' })
+    .click()
+  await expect(review.getByText('状态 approved')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('已通过', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText(/审核说明：审核人确认已核验证据/)).toBeVisible()
+  await expect(page.getByText(/驳回原因/)).toHaveCount(0)
+  await page.goto(`/scholars/${target.id}`)
+  await expect(page.getByRole('link', { name: '管理门户' })).toBeVisible()
+
+  const result = sql(`SELECT count(*) || ',' || count(DISTINCT owner_id) FROM scholar.scholar_portal
+      WHERE id='${target.id}' AND owner_id='${applicant.id}';`)
+  expect(result).toBe('1,1')
+  expect(
+    sql(
+      `SELECT count(*) FROM scholar.notification_event WHERE target_id='${id}' AND status='approved';`,
+    ),
+  ).toBe('1')
+  expect(
+    sql(
+      `SELECT count(*) FROM scholar.audit_log WHERE object_type='claim' AND object_id='${id}' AND action='approved';`,
+    ),
+  ).toBe('1')
+  await review.close()
+  return page
+}
+
 test('E2E-04：申请人提交，审核人批准后取得本人门户管理权', async ({ browser }) => {
   const target = portal()
   const applicant = await register(browser)
   const approver = await reviewer(browser)
   try {
-    const portalResponse = await applicant.context.request.get(
-      `${origin}/api/v1/portals/${target.id}`,
-    )
-    expect(portalResponse.status(), await portalResponse.text()).toBe(200)
-    const page = await applicant.context.newPage()
-    await page.goto(`/researcher/claims?portal_id=${target.id}`)
-    await expect(page.getByText(`学者：${target.name}`)).toBeVisible()
-    await page.getByRole('button', { name: '建立认领草稿' }).click()
-    await page.getByLabel('申请说明').fill('本人任职于示例大学，机构主页列出相关研究经历。')
-    await page.getByLabel('机构个人主页').fill('https://example.org/people/issue99')
-    await page.getByLabel('我确认提交的材料真实，并同意人工核验。').check()
-    await page.getByRole('button', { name: '确认并提交申请' }).click()
-    await expect(page.getByText(/申请已受理，编号/)).toBeVisible()
-    const id = assertUuid(new URL(page.url()).searchParams.get('application_id') ?? '')
-    advance(id)
-
-    const review = await approver.context.newPage()
-    await review.goto('/admin/claims')
-    await review.getByRole('button', { name: new RegExp(target.name) }).click()
-    await expect(review.getByText('状态 reviewing')).toBeVisible()
-    await review.getByRole('checkbox', { name: '已核验证据' }).check()
-    await review.getByRole('button', { name: '批准', exact: true }).click()
-    await review
-      .getByRole('dialog', { name: '确认审核决定' })
-      .getByRole('button', { name: '确认提交' })
-      .click()
-    await expect(review.getByText('状态 approved')).toBeVisible()
-    await page.reload()
-    await expect(page.getByText('已通过', { exact: true }).first()).toBeVisible()
-    await expect(page.getByText(/审核说明：审核人确认已核验证据/)).toBeVisible()
-    await expect(page.getByText(/驳回原因/)).toHaveCount(0)
-    await page.goto(`/scholars/${target.id}`)
-    await expect(page.getByRole('link', { name: '管理门户' })).toBeVisible()
-
-    const result =
-      sql(`SELECT count(*) || ',' || count(DISTINCT owner_id) FROM scholar.scholar_portal
-      WHERE id='${target.id}' AND owner_id='${applicant.id}';`)
-    expect(result).toBe('1,1')
-    expect(
-      sql(
-        `SELECT count(*) FROM scholar.notification_event WHERE target_id='${id}' AND status='approved';`,
-      ),
-    ).toBe('1')
-    expect(
-      sql(
-        `SELECT count(*) FROM scholar.audit_log WHERE object_type='claim' AND object_id='${id}' AND action='approved';`,
-      ),
-    ).toBe('1')
+    await approvePortal(target, applicant, approver)
   } finally {
     await applicant.context.close()
     await approver.context.close()
@@ -551,5 +562,83 @@ test('T-15：证明只允许申请人及获授权审核人读取', async ({ brow
     await applicant.context.close()
     await stranger.context.close()
     await approver.context.close()
+  }
+})
+
+function sharedPaper(first: string, second: string) {
+  const id = randomUUID()
+  const source = randomUUID()
+  const marker = publicMarker()
+  const title = '合著论文' + marker
+  sql(`BEGIN;
+ SET LOCAL search_path=scholar,pg_catalog;
+ SELECT set_config('sf.request_id',gen_random_uuid()::text,true),
+ set_config('sf.system_actor','issue100-fixture',true),set_config('sf.reason','synthetic',true);
+ WITH src AS (
+ INSERT INTO data_source(source_name,endpoint,license_note,verified_at,enabled)
+ VALUES ('issue100-${marker}','https://example.org/papers','synthetic',now(),true) RETURNING id
+ ) INSERT INTO source_record(id,source_id,source_record_id,source_url,collected_at,last_seen_at,license_note,raw_ref,digest)
+ SELECT '${source}',id,'${id}','https://example.org/papers/${marker}',now(),now(),'synthetic','issue100/${id}',repeat('a',64) FROM src;
+ INSERT INTO achievement(id,type,title,title_normalized,primary_source_id,year,review_status,visibility)
+ VALUES ('${id}','paper','${title}','${title}','${source}',2024,'reviewed','public');
+ INSERT INTO achievement_source(achievement_id,record_id) VALUES ('${id}','${source}');
+ INSERT INTO paper(achievement_id,doi) VALUES ('${id}','10.1000/${id}');
+ INSERT INTO contribution(achievement_id,raw_name,position_no,scholar_id,confirmed)
+ SELECT '${id}',s.name,CASE WHEN p.id='${assertUuid(first)}' THEN 1 ELSE 2 END,s.id,true
+ FROM scholar_portal p JOIN scholar s ON s.id=p.scholar_id WHERE p.id IN ('${first}','${assertUuid(second)}');
+ COMMIT;`)
+  return { id, title }
+}
+
+test('E2E-06 合著者隐藏本人展示项不改变另一门户、署名和正式成果', async ({ browser, page }) => {
+  const first = portal(),
+    second = portal()
+  const paper = sharedPaper(first.id, second.id)
+  const snapshot = () =>
+    sql(`SELECT row_to_json(a) FROM scholar.achievement a WHERE id='${paper.id}';
+ SELECT row_to_json(c) FROM scholar.contribution c WHERE achievement_id='${paper.id}' ORDER BY position_no;`)
+  const before = snapshot()
+  expect(before.split('\n')).toHaveLength(3)
+  const a = await register(browser),
+    b = await register(browser),
+    reviewerAccount = await reviewer(browser)
+  try {
+    const left = await approvePortal(first, a, reviewerAccount)
+    const right = await approvePortal(second, b, reviewerAccount)
+    for (const owner of [left, right]) {
+      await owner.goto('/researcher/works')
+      await owner.getByLabel('成果编号').fill(paper.id)
+      await owner.getByRole('button', { name: '核对代表作' }).click()
+      await owner.getByLabel('代表作展示说明').fill(paper.title)
+      await owner.getByRole('button', { name: '保存展示项' }).click()
+      await expect(owner.getByText(/已保存展示设置/)).toBeVisible()
+    }
+    async function visible(id: string) {
+      await page.goto('/scholars/' + id)
+      await expect(page.getByRole('heading', { name: paper.title })).toBeVisible()
+      await expect(page.getByText(/公开成果 1 项/)).toBeVisible()
+    }
+    await visible(first.id)
+    await visible(second.id)
+    await left.getByRole('button', { name: '编辑展示' }).click()
+    await left.getByLabel('仅从本人主页隐藏').check()
+    await left.getByRole('button', { name: '保存并隐藏' }).click()
+    await expect(left.getByText('已从本人主页隐藏该成果。')).toBeVisible()
+    await page.goto('/scholars/' + first.id)
+    await expect(page.getByText('暂无公开成果')).toBeVisible()
+    await expect(page.getByRole('heading', { name: paper.title })).toHaveCount(0)
+    await visible(second.id)
+    await page.goto('/achievements/' + paper.id)
+    await expect(page.getByRole('heading', { name: paper.title })).toBeVisible()
+    for (const author of [first, second])
+      await expect(page.getByText(author.name, { exact: true }).first()).toBeVisible()
+    expect(snapshot()).toBe(before)
+    expect(
+      sql(
+        `SELECT portal_id,visibility,version FROM scholar.portal_item WHERE achievement_id='${paper.id}' ORDER BY version DESC;`,
+      ),
+    ).toBe(first.id + '|private|2\n' + second.id + '|public|1')
+  } finally {
+    await Promise.all([a, b, reviewerAccount].map((account) => account.context.close()))
   }
 })

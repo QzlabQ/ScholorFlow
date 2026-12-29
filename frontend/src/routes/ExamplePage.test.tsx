@@ -9,6 +9,20 @@ beforeEach(() => {
   vi.stubEnv('VITE_API_MOCK', undefined)
   vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => {
     const response = await mock(...args)
+    if (String(args[0]).startsWith('/api/v1/admin/accounts?')) {
+      const { headers } = response
+      return Response.json(
+        {
+          request_id: headers.get('X-Request-Id'),
+          schema_version: '1.0',
+          items: [],
+          page: 1,
+          page_size: 20,
+          total: 0,
+        },
+        { headers },
+      )
+    }
     if (args[0] !== '/api/v1/sessions/current') return response
     const body = await response.json()
     body.account.roles = ['admin', 'researcher']
@@ -137,12 +151,21 @@ it('从未知地址可以返回检索页', () => {
 it.each([
   ['/researcher', '个人门户'],
   ['/researcher/works', '成果展示'],
-  ['/researcher/account', '账号安全'],
+  ['/researcher/account', '个人资料与账号安全'],
   ['/admin', '管理工作台'],
-  ['/admin/accounts', '账号管理'],
 ])('工作区地址 %s 加载共享页面与可交互组件', async (path, title) => {
   openPage(path)
+  if (path === '/researcher' || path === '/researcher/works') {
+    expect(await screen.findByRole('heading', { name: title })).toBeTruthy()
+    expect(screen.getByRole('link', { name: '查看认领进度' })).toBeTruthy()
+    return
+  }
   expect(await screen.findByRole('heading', { name: title })).toBeTruthy()
+  if (path === '/researcher/account') {
+    expect(screen.getByRole('heading', { name: '个人资料' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: '修改密码' })).toBeTruthy()
+    return
+  }
   expect(screen.getByRole('table')).toBeTruthy()
   expect(screen.getByRole('button', { name: '应用筛选' })).toBeTruthy()
 })
@@ -151,6 +174,7 @@ it.each([
   ['/admin/', '管理工作台'],
   ['/Admin', '管理工作台'],
   ['/admin/tasks/', '采集任务'],
+  ['/admin/accounts', '账号管理'],
   ['/RESEARCHER/Works/?tab=1', '成果展示'],
 ])('路由 %s 的标题与当前导航一致', async (path, title) => {
   openPage(path)
@@ -166,15 +190,28 @@ it('从首页进入工作区，切换功能时清空筛选和页码', async () =
   fireEvent.click(screen.getByRole('button', { name: '下一页' }))
   expect(screen.getByText('SF-2026-004')).toBeTruthy()
   fireEvent.click(screen.getByRole('link', { name: '账号管理' }))
+  await screen.findByText('没有符合条件的账号，请调整筛选条件。')
+  const search = screen.getByRole('searchbox', { name: '登录名或显示名' })
+  expect(search).toHaveProperty('value', '')
+  fireEvent.click(screen.getByRole('link', { name: '管理工作台' }))
   expect(screen.getByDisplayValue('')).toBeTruthy()
   expect(screen.getByText('SF-2026-001')).toBeTruthy()
   expect(screen.getByText(/第 1 页/)).toBeTruthy()
 })
 
-it('个人工作区支持空结果、加载和重试，重试后保留本页筛选', async () => {
+it('个人工作区未获授权时提供认领入口', async () => {
   openPage()
   fireEvent.click(await screen.findByRole('button', { name: 'researcher01' }))
   fireEvent.click(screen.getByRole('link', { name: '个人工作区' }))
+  expect(await screen.findByRole('heading', { name: '个人门户' })).toBeTruthy()
+  expect(screen.getByRole('link', { name: '查看认领进度' }).getAttribute('href')).toBe(
+    '/researcher/claims',
+  )
+})
+
+it('工作台支持空结果、加载和重试，重试后保留本页筛选', async () => {
+  openPage('/admin')
+  await screen.findByRole('heading', { name: '管理工作台' })
   fireEvent.change(screen.getByRole('textbox'), { target: { value: '不存在' } })
   fireEvent.click(screen.getByRole('button', { name: '应用筛选' }))
   expect(screen.getByText('当前条件下没有记录。')).toBeTruthy()

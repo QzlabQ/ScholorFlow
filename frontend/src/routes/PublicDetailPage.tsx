@@ -1,3 +1,4 @@
+import { correctionLink } from '@/features/notification'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import type { components } from '@/api/generated/schema'
@@ -420,6 +421,16 @@ function InstitutionView({
           <span className="detail-badge detail-badge-success">已核实</span>
         </div>
         <h1 className="detail-title">{institution.name}</h1>
+        <Link
+          className="text-primary hover:underline"
+          to={correctionLink({
+            target_type: 'institution',
+            target_id: institution.institution_id,
+            expected_version: institution.record_version,
+          })}
+        >
+          机构资料纠错
+        </Link>
         <section className="detail-section">
           <h2>公开资料</h2>
           <dl className="detail-list">

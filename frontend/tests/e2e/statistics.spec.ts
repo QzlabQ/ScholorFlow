@@ -2,8 +2,10 @@ import { expect, test } from '@playwright/test'
 
 if (process.env.SF_E2E_EDGE) test.use({ channel: 'msedge' })
 
-test('E2E-08 合作关系图、学者筛选与空结果', async ({ page }) => {
-  await page.goto('http://127.0.0.1:5173/statistics')
+test.skip(!process.env.VITE_API_MOCK, '统计固定样本用例需要模拟响应')
+
+test('E2E-08 合作关系图、学者筛选与空结果', async ({ page, baseURL }) => {
+  await page.goto(new URL('/statistics', baseURL ?? 'http://127.0.0.1:5173').href)
   const section = page.getByRole('region', { name: '论文合作关系' })
   const detail = section.getByRole('table', { name: '合作关系明细' })
   await expect(detail).toBeVisible()

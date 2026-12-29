@@ -1,0 +1,355 @@
+name: Build
+
+'on':
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  design-checks:
+    name: design-checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.11.9'
+
+      - name: Install check dependencies
+        run: python -m pip install --requirement docs/构件设计/接口设计/requirements.txt
+
+      - name: Verify workflow and release build checks
+        run: |
+          python -m unittest discover -s scripts -p "test_workflows.py" -v
+          python -m unittest scripts.test_release scripts.test_build_release -v
+
+      - name: Check design consistency
+        run: python scripts/check_design.py
+
+      - name: Validate API definition and examples
+        run: python docs/构件设计/接口设计/check.py
+
+      - name: Recalculate modeling examples
+        run: python docs/构件设计/数据处理与查询/check_examples.py
+
+  secret-scan:
+    name: secret-scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: '8.30.1'
+      GITLEAKS_SHA256: '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb'
+    steps:
+      - name: Check out complete history
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.11.9'
+
+      - name: Install pinned Gitleaks
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl --fail --location --silent --show-error \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            --output "$archive"
+          printf '%s  %s\n' "$GITLEAKS_SHA256" "$archive" | sha256sum --check -
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          tar --extract --gzip --file "$archive" --directory "$RUNNER_TEMP/gitleaks"
+          chmod +x "$RUNNER_TEMP/gitleaks/gitleaks"
+
+      - name: Verify Gitleaks detection and redaction
+        env:
+          GITLEAKS_PATH: ${{ runner.temp }}/gitleaks/gitleaks
+        run: python -m unittest scripts.test_workflows.WorkflowTests.test_gitleaks_detects_synthetic_secret_without_reporting_value -v
+
+      - name: Scan committed history for credentials
+        run: |
+          mkdir -p security-reports
+          "$RUNNER_TEMP/gitleaks/gitleaks" git \
+            --redact=100 \
+            --no-banner \
+            --no-color \
+            --report-format sarif \
+            --report-path security-reports/gitleaks.sarif \
+            .
+
+      - name: Save redacted scan report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: build-secret-scan-sarif
+          path: security-reports/gitleaks.sarif
+          if-no-files-found: ignore
+          retention-days: 30
+
+  frontend-checks:
+    name: frontend-checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install locked dependencies and check frontend
+        working-directory: frontend
+        run: |
+          npm install --global npm@11.21.3
+          npm ci --engine-strict
+          npm run check
+
+      - name: Save frontend coverage report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: build-frontend-coverage
+          path: frontend/coverage/
+          if-no-files-found: error
+          retention-days: 30
+
+  backend-checks:
+    name: backend-checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/**/pom.xml
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.11.9'
+
+      - name: Prepare PostgreSQL 16 tools and check test scripts
+        working-directory: scripts
+        run: |
+          if [[ ! -x /usr/lib/postgresql/16/bin/initdb ]]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-16 postgresql-client-16
+          fi
+          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
+          python -m pip install psycopg2-binary==2.9.11
+          python -m unittest -v test_migrate test_backend_coverage test_dev_env test_dev_runtime
+
+      - name: Check formatting, compile and run JUnit and integration tests
+        working-directory: backend
+        run: |
+          ./mvnw -B -ntp -fae clean verify
+          ./mvnw -B -ntp -N jacoco:merge
+          ./mvnw -B -ntp -Djacoco.dataFile="$PWD/target/jacoco.exec" jacoco:report
+
+      - name: Check module coverage
+        run: python scripts/check_backend_coverage.py >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check migrations, transactions and concurrent decisions
+        run: python scripts/check_migrations.py
+
+      - name: Check migration rollback compatibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/build_release.py check-rollback \
+            --resolve-baseline \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID"
+
+      - name: Check search on a disposable Elasticsearch node
+        run: python tests/integration/test_local_search.py -v
+
+      - name: Save backend coverage reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: build-backend-coverage
+          path: |
+            backend/target/coverage.md
+            backend/scholar-*/target/site/jacoco/
+          if-no-files-found: error
+          retention-days: 30
+
+  browser-checks:
+    name: browser-checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PLAYWRIGHT_HTTPS: '1'
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install browser test dependencies
+        working-directory: frontend
+        run: |
+          npm install --global npm@11.21.3
+          npm ci --engine-strict
+          npm exec -- playwright install --with-deps chromium
+
+      - name: Prepare isolated browser certificate
+        run: |
+          mkdir -p .local/https
+          openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 \
+            -keyout .local/https/localhost-key.pem -out .local/https/localhost.pem \
+            -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1'
+          chmod 600 .local/https/localhost-key.pem
+
+      - name: Run Chromium flows
+        working-directory: frontend
+        run: npm exec -- playwright test --project chromium
+
+      - name: Run fixed statistics sample
+        working-directory: frontend
+        env:
+          VITE_API_MOCK: success
+        run: npm exec -- playwright test --project chromium --grep E2E-08
+
+      - name: Save browser diagnostics
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: build-browser-diagnostics
+          path: frontend/test-results/
+          if-no-files-found: error
+          retention-days: 30
+
+  package:
+    name: package
+    needs: [design-checks, secret-scan, frontend-checks, backend-checks, browser-checks]
+    if: success() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SF_BUILD_ARTIFACT_DIR: .local/build/${{ github.sha }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.11.9'
+
+      - name: Set up JDK
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/**/pom.xml
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install locked npm
+        run: npm install --global npm@11.21.3
+
+      - name: Verify migration rollback compatibility before packaging
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$SF_BUILD_ARTIFACT_DIR"
+          python scripts/build_release.py check-rollback \
+            --resolve-baseline \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" \
+            --head-sha "$GITHUB_SHA" \
+            --report-out "$SF_BUILD_ARTIFACT_DIR/report.json"
+
+      - name: Build and archive release images
+        run: sh scripts/build-images.sh
+
+      - name: Generate report and validate release manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/build_release.py finalize \
+            --artifact-dir "$SF_BUILD_ARTIFACT_DIR" \
+            --head-sha "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" \
+            --workflow-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            --resolve-baseline \
+            --repo "$GITHUB_REPOSITORY" \
+            --check "design-checks=${{ needs.design-checks.result }}" \
+            --check "secret-scan=${{ needs.secret-scan.result }}" \
+            --check "frontend-checks=${{ needs.frontend-checks.result }}" \
+            --check "backend-checks=${{ needs.backend-checks.result }}" \
+            --check "browser-checks=${{ needs.browser-checks.result }}" \
+            --summary-out "$GITHUB_STEP_SUMMARY"
+
+      - name: Save failure diagnostic report
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: build-diagnostic-report
+          path: .local/build/${{ github.sha }}/report.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Upload verified release images and report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-images
+          path: |
+            .local/build/${{ github.sha }}/images.tar
+            .local/build/${{ github.sha }}/report.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload release verification manifest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-manifest
+          path: |
+            .local/build/${{ github.sha }}/build-manifest.json
+            .local/build/${{ github.sha }}/report.json
+          if-no-files-found: error
+          retention-days: 30

@@ -139,7 +139,6 @@ it.each([
   ['/researcher/works', '成果展示'],
   ['/researcher/account', '账号安全'],
   ['/admin', '管理工作台'],
-  ['/admin/tasks', '采集任务'],
   ['/admin/accounts', '账号管理'],
 ])('工作区地址 %s 加载共享页面与可交互组件', async (path, title) => {
   openPage(path)
@@ -167,7 +166,6 @@ it.each([
 it('从首页进入工作区，切换功能时清空筛选和页码', async () => {
   openPage('/?type=paper')
   fireEvent.click(await screen.findByRole('link', { name: '工作区' }))
-  fireEvent.click(screen.getByRole('link', { name: '采集任务' }))
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'SF-2026' } })
   fireEvent.click(screen.getByRole('button', { name: '应用筛选' }))
   fireEvent.click(screen.getByRole('button', { name: '下一页' }))

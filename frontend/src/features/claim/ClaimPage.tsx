@@ -607,7 +607,8 @@ export function ClaimPage({
             </dl>
             {detail.decision_reason && (
               <p className="mt-4 rounded border border-amber-300 bg-amber-50 p-3">
-                驳回原因：{detail.decision_reason}
+                {detail.claim.state === 'rejected' ? '驳回原因' : '审核说明'}：
+                {detail.decision_reason}
               </p>
             )}
             {editableDetail ? (

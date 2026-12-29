@@ -12,7 +12,7 @@ export const workspacePages = [
     to: '/researcher/works',
     kind: 'researcher',
     title: '成果展示',
-    description: '检查已选成果的展示状态，并调整本人门户中的排列。',
+    description: '维护代表作说明和本人主页的单项展示范围。',
     status: '展示设置已保存',
   },
   {
@@ -70,6 +70,13 @@ export const workspacePages = [
     title: '成果审核',
     description: '核对成果当前版本和审核状态。',
     status: '待审核',
+  },
+  {
+    to: '/admin/corrections',
+    kind: 'admin',
+    title: '纠错办理',
+    description: '核对原始申请、证据及正式资料，办理纠错与申诉。',
+    status: '待核实',
   },
   {
     to: '/admin/claims',

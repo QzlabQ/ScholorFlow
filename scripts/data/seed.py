@@ -46,25 +46,62 @@ def snapshot(name: str, root: Path) -> tuple[Row, str]:
     return data, sha256(files[key]).hexdigest()
 
 
-def target(values: dict[str, str], root: Path) -> tuple[dict[str, str], Path, LocalSearch]:
+def target(values: dict[str, str], root: Path, *, performance: bool = False) -> tuple[dict[str, str], Path, LocalSearch]:
     env = connection_env(values)
-    if (env["PGDATABASE"] != "scholarflow" or env["PGUSER"] != "sf_migration"
+    database = "scholarflow_test" if performance else "scholarflow"
+    migration_user = "sf_migration_test" if performance else "sf_migration"
+    port = "25432" if performance else values["SF_DB_PORT"]
+    if (env["PGDATABASE"] != database or env["PGUSER"] != migration_user
+            or (performance and (env["PGPORT"] != port
+                 or values.get("SF_SEARCH_URL") != "http://127.0.0.1:29200"))
             or values.get("SF_STORAGE_TYPE") != "local"
             or values.get("SPRING_PROFILES_ACTIVE", "local") != "local"
             or values.get("SF_ENV", "local") != "local"
             or values.get("SF_NOTIFICATION_MODE") != "mock"
             or values.get("SF_COLLECTION_ENABLED") != "false"
             or any(key.upper() in ("PGSERVICE", "PGHOSTADDR", "PGOPTIONS") for key in os.environ)):
-        raise SeedError("仅允许本机 scholarflow 开发库、模拟通知和关闭外部采集的 local 环境")
+        raise SeedError("数据库、检索地址或运行配置不属于指定的本机环境")
+    if performance:
+        from dev_runtime import check_docker
+        check_docker(os.environ)
+        for service, expected_port in (("postgres-test", "25432"), ("search-test", "29200")):
+            found = subprocess.run(
+                ["docker", "compose", "-p", "scholarflow-performance", "-f",
+                 str(root / "deploy/local/compose.test.yaml"), "ps", "-q", service],
+                capture_output=True, text=True, check=False,
+            )
+            container = found.stdout.strip()
+            if found.returncode or not container:
+                raise SeedError("性能测试容器未启动或归属不明")
+            checked = subprocess.run(["docker", "inspect", "--format",
+                                      "{{index .Config.Labels \"com.docker.compose.project\"}}|"
+                                      "{{index .Config.Labels \"com.docker.compose.service\"}}|"
+                                      "{{index .Config.Labels \"com.docker.compose.project.config_files\"}}",
+                                      container], capture_output=True, text=True, encoding="utf-8", check=False)
+            parts = checked.stdout.strip().split("|", 2)
+            port_result = subprocess.run(["docker", "inspect", "--format", "{{json .NetworkSettings.Ports}}",
+                                          container], capture_output=True, text=True, check=False)
+            try:
+                ports = json.loads(port_result.stdout)
+                binding = ports["5432/tcp" if service == "postgres-test" else "9200/tcp"]
+            except (ValueError, KeyError, TypeError):
+                binding = []
+            if (checked.returncode or len(parts) != 3 or parts[:2] != ["scholarflow-performance", service]
+                    or Path(parts[2]).resolve() != (root / "deploy/local/compose.test.yaml").resolve()
+                    or len(binding) != 1 or binding[0].get("HostIp") != "127.0.0.1"
+                    or binding[0].get("HostPort") != expected_port):
+                raise SeedError("性能测试容器标记或端口不符")
     storage = Path(values.get("SF_STORAGE_ROOT", ""))
     if (storage.anchor and not storage.is_absolute()) or ".." in storage.parts:
         raise SeedError("请核对本机存储目录")
     folder = root / storage / "source"
+    if performance and storage != Path(".local/performance/storage"):
+        raise SeedError("性能样本须使用独立的本机存储目录")
     if (not folder.is_relative_to(root / ".local") or folder.is_relative_to(root / ".local/storage/proof")
             or any(p.is_symlink() or getattr(p, "is_junction", lambda: False)()
                    for p in (folder, *folder.parents) if p.is_relative_to(root))):
         raise SeedError("来源原件须保存在本机 .local 下的独立目录")
-    return env, folder, LocalSearch(values.get("SF_SEARCH_URL", ""))
+    return env, folder, LocalSearch(values.get("SF_SEARCH_URL", ""), test=performance)
 
 
 def store_records(folder: Path, data: Row) -> None:
@@ -136,12 +173,12 @@ def previous(db: psycopg.Connection, data: Row, digest: str) -> UUID | None:
         WHERE system_actor='seed' AND object_type='dataset' AND action='import'
     """).fetchone()
     if receipt and receipt[1]["sha256"] != digest:
-        raise SeedError("当前开发库已有其他数据集或版本，不会自动清空或替换")
+        raise SeedError("目标库已有其他数据集或版本，不会自动清空或替换")
     check_accounts(db, data, receipt is not None)
     return receipt[0] if receipt else None
 
 
-def restore(db: psycopg.Connection, data: Row, digest: str, home: Path) -> UUID:
+def restore(db: psycopg.Connection, data: Row, digest: str, home: Path, *, performance: bool = False) -> UUID:
     request = uuid4()
     db.execute("SELECT set_config('sf.request_id',%s,true)", (str(request),))
     db.execute("SET LOCAL sf.system_actor='seed'")
@@ -154,7 +191,8 @@ def restore(db: psycopg.Connection, data: Row, digest: str, home: Path) -> UUID:
     seed_db.workflows(db, timeline)
     db.execute("SET CONSTRAINTS ALL IMMEDIATE")
     summary = dict(dataset=data["dataset"], version=data["version"], sha256=digest,
-                   counts=counts(data), environment="local", database="scholarflow",
+                   counts=counts(data), environment="performance" if performance else "local",
+                   database="scholarflow_test" if performance else "scholarflow",
                    epoch=db.execute("SELECT version FROM cache_epoch WHERE namespace='public'").fetchone()[0])
     db.execute("""
         INSERT INTO audit_log(request_id,object_id,object_type,system_actor,action,after_ref,reason)
@@ -164,8 +202,10 @@ def restore(db: psycopg.Connection, data: Row, digest: str, home: Path) -> UUID:
     return request
 
 
-def run(name: str, values: dict[str, str], root: Path, home: Path) -> None:
-    env, folder, node = target(values, root)
+def run(name: str, values: dict[str, str], root: Path, home: Path, *, performance: bool = False) -> None:
+    if performance and name != "performance":
+        raise SeedError("性能环境只允许导入 performance 样本")
+    env, folder, node = target(values, root, performance=performance)
     data, digest = snapshot(name, FIXTURES)
     if home.resolve().is_relative_to(ROOT.resolve()):
         raise SeedError("用户主目录位于仓库内，无法交付口令")
@@ -174,13 +214,13 @@ def run(name: str, values: dict[str, str], root: Path, home: Path) -> None:
                          options="-c search_path=pg_catalog,scholar -c timezone=UTC",
                          connect_timeout=5, autocommit=True) as db:
         if not db.execute("""
-            SELECT current_database()='scholarflow' AND current_user='sf_migration'
+            SELECT current_database()=%s AND current_user=%s
                 AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolbypassrls)
                 AND EXISTS (SELECT FROM pg_namespace WHERE nspname='scholar' AND nspowner=r.oid)
                 AND to_regclass('scholar.account_credential') IS NOT NULL
                 AND to_regclass('public.flyway_schema_history') IS NOT NULL
             FROM pg_roles r WHERE rolname=current_user
-        """).fetchone()[0]:
+        """, (env["PGDATABASE"], env["PGUSER"])).fetchone()[0]:
             raise SeedError("请先核对本机迁移账号及数据库版本")
         if not db.execute("SELECT pg_try_advisory_lock(hashtext('scholarflow.local.seed'))").fetchone()[0]:
             raise SeedError("另一导入正在执行")
@@ -191,10 +231,10 @@ def run(name: str, values: dict[str, str], root: Path, home: Path) -> None:
         with db.transaction():
             request = previous(db, data, digest)
             if request is None:
-                request = restore(db, data, digest, home)
+                request = restore(db, data, digest, home, performance=performance)
             else:
                 seed_db.link_evidence(db, request, data)
-        print(f"local/scholarflow {name} {data['version']} SHA-256 {digest} {counts(data)}")
+        print(f"{env['PGDATABASE']} {name} {data['version']} SHA-256 {digest} {counts(data)}")
         location = f".scholarflow-local-{request}/accounts.json"
         if (home / location).is_file():
             print(f"首次生成的受限口令文件位于用户主目录 {location}，复跑不重置")
@@ -207,9 +247,14 @@ def run(name: str, values: dict[str, str], root: Path, home: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset", choices=SIZES, default="development", nargs="?")
+    parser.add_argument("--performance", action="store_true", help="仅导入隔离性能环境")
     args = parser.parse_args()
+    if args.performance and args.dataset != "performance":
+        print("性能环境只允许导入 performance 样本", file=sys.stderr)
+        return 1
     try:
-        run(args.dataset, load_config(LOCAL_ENV_PATH), ROOT, Path.home())
+        values = dict(os.environ) if args.performance else load_config(LOCAL_ENV_PATH)
+        run(args.dataset, values, ROOT, Path.home(), performance=args.performance)
     except SeedError as error:
         print(error, file=sys.stderr)
     except psycopg.errors.UniqueViolation as error:

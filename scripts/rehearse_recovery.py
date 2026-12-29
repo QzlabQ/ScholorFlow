@@ -64,7 +64,7 @@ def migrate(container: str, database: str) -> list[dict[str, str]]:
 
 
 def fixture(container: str, database: str) -> dict[str, str]:
-    ids = {key: str(uuid.uuid4()) for key in ("account", "source", "record", "record2", "withdrawn", "retained", "scholar", "portal")}
+    ids = {key: str(uuid.uuid4()) for key in ("account", "source", "record", "record2", "withdrawn", "retained", "scholar", "portal", "claim")}
     marker = uuid.uuid4().hex[:12]
     sql(container, database, f"""
         BEGIN;
@@ -96,6 +96,11 @@ def fixture(container: str, database: str) -> dict[str, str]:
           VALUES ('{ids['withdrawn']}','{ids['record']}'),('{ids['retained']}','{ids['record2']}');
         INSERT INTO portal_item(portal_id,achievement_id,visibility)
           VALUES ('{ids['portal']}','{ids['withdrawn']}','public');
+        INSERT INTO claim_application(id,portal_id,applicant_id,state)
+          VALUES ('{ids['claim']}','{ids['portal']}','{ids['account']}','draft');
+        INSERT INTO claim_submission(application_id,applicant_id,material_version,request_key,statement,evidence_refs,consent,orcid)
+          VALUES ('{ids['claim']}','{ids['account']}',1,'issue113-{marker}',
+                  'synthetic claim',ARRAY['issue113/{marker}/proof'],true,'0000-0000-0000-000X');
         COMMIT;
     """)
     return ids
@@ -208,7 +213,7 @@ def run() -> dict[str, object]:
             expect_observed(final, public_count="1", withdrawn="0", enabled="f")
             if int(final["cache_version"]) <= int(restored["cache_version"]):
                 raise RehearsalError("恢复后公开缓存版本未前进")
-            if (final["proof_refs"] != restored["proof_refs"]
+            if (final["proof_refs"] != "1" or final["proof_refs"] != restored["proof_refs"]
                     or final["source_refs"] != restored["source_refs"]
                     or final["index_tasks"] != after["index_tasks"]):
                 raise RehearsalError("恢复后的证明、来源引用或索引待办与决定不一致")

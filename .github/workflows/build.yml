@@ -8,6 +8,7 @@ name: Build
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: build-${{ github.ref }}
@@ -141,7 +142,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Set up JDK
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
@@ -181,7 +182,13 @@ jobs:
         run: python scripts/check_migrations.py
 
       - name: Check migration rollback compatibility
-        run: python scripts/build_release.py check-rollback --base-ref HEAD^
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/build_release.py check-rollback \
+            --resolve-baseline \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID"
 
       - name: Check search on a disposable Elasticsearch node
         run: python tests/integration/test_local_search.py -v
@@ -260,7 +267,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
@@ -286,25 +293,31 @@ jobs:
         run: npm install --global npm@11.21.3
 
       - name: Verify migration rollback compatibility before packaging
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$SF_BUILD_ARTIFACT_DIR"
           python scripts/build_release.py check-rollback \
-            --base-ref HEAD^ \
-            --head-sha "$GITHUB_SHA" \
+            --resolve-baseline \
+            --repo "$GITHUB_REPOSITORY" \
             --run-id "$GITHUB_RUN_ID" \
+            --head-sha "$GITHUB_SHA" \
             --report-out "$SF_BUILD_ARTIFACT_DIR/report.json"
 
       - name: Build and archive release images
         run: sh scripts/build-images.sh
 
       - name: Generate report and validate release manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           python scripts/build_release.py finalize \
             --artifact-dir "$SF_BUILD_ARTIFACT_DIR" \
             --head-sha "$GITHUB_SHA" \
             --run-id "$GITHUB_RUN_ID" \
             --workflow-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
-            --base-ref HEAD^ \
+            --resolve-baseline \
+            --repo "$GITHUB_REPOSITORY" \
             --check "design-checks=${{ needs.design-checks.result }}" \
             --check "secret-scan=${{ needs.secret-scan.result }}" \
             --check "frontend-checks=${{ needs.frontend-checks.result }}" \

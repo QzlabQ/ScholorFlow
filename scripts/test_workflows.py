@@ -180,6 +180,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(workflow["on"]["push"]["branches"], ["main"])
         self.assertIn("workflow_dispatch", workflow["on"])
         self.assertIs(workflow["concurrency"]["cancel-in-progress"], False)
+        self.assertEqual(workflow["permissions"], {"contents": "read", "actions": "read"})
 
         jobs = workflow["jobs"]
         expected_checks = {
@@ -197,6 +198,7 @@ class WorkflowTests(unittest.TestCase):
                 if uses:
                     self.assertRegex(uses, r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}$")
 
+        self.assertEqual(jobs["backend-checks"]["steps"][0]["with"]["fetch-depth"], 0)
         backend_cmd = "\n".join(s.get("run", "") for s in jobs["backend-checks"]["steps"])
         for expected in (
             "clean verify",
@@ -205,6 +207,7 @@ class WorkflowTests(unittest.TestCase):
             "scripts/check_backend_coverage.py",
             "scripts/check_migrations.py",
             "scripts/build_release.py check-rollback",
+            "--resolve-baseline",
             "tests/integration/test_local_search.py",
         ):
             self.assertIn(expected, backend_cmd)
@@ -214,12 +217,15 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("E2E-08", browser_cmd)
 
         package = jobs["package"]
+        self.assertEqual(package["steps"][0]["with"]["fetch-depth"], 0)
         self.assertEqual(set(package["needs"]), expected_checks)
         self.assertIn("success()", package["if"])
         self.assertIn("refs/heads/main", package["if"])
         pkg_cmd = "\n".join(s.get("run", "") for s in package["steps"])
         self.assertIn("scripts/build-images.sh", pkg_cmd)
+        self.assertIn("scripts/build_release.py check-rollback", pkg_cmd)
         self.assertIn("scripts/build_release.py finalize", pkg_cmd)
+        self.assertIn("--resolve-baseline", pkg_cmd)
 
         uploads = {
             step["with"]["name"]: step

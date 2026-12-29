@@ -137,12 +137,17 @@ it('从未知地址可以返回检索页', () => {
 it.each([
   ['/researcher', '个人门户'],
   ['/researcher/works', '成果展示'],
-  ['/researcher/account', '账号安全'],
+  ['/researcher/account', '个人资料与账号安全'],
   ['/admin', '管理工作台'],
   ['/admin/accounts', '账号管理'],
 ])('工作区地址 %s 加载共享页面与可交互组件', async (path, title) => {
   openPage(path)
   expect(await screen.findByRole('heading', { name: title })).toBeTruthy()
+  if (path === '/researcher/account') {
+    expect(screen.getByRole('heading', { name: '个人资料' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: '修改密码' })).toBeTruthy()
+    return
+  }
   expect(screen.getByRole('table')).toBeTruthy()
   expect(screen.getByRole('button', { name: '应用筛选' })).toBeTruthy()
 })

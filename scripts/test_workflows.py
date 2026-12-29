@@ -50,8 +50,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertRegex(setup["uses"], r"^actions/setup-node@[0-9a-f]{40}$")
         self.assertEqual(setup["with"]["node-version-file"], "frontend/.nvmrc")
         scope = next(step for step in steps if step.get("id") == "scope")
-        self.assertIn("docs/构件设计/接口设计/openapi.yaml", scope["run"])
-        self.assertIn("frontend/", scope["run"])
+        self.assertEqual(scope["run"], "python scripts/workflow_scope.py frontend")
         commands = "\n".join(step["run"] for step in steps if step.get("working-directory") == "frontend")
         self.assertLess(commands.index("npm ci"), commands.index("npm run check"))
 
@@ -119,8 +118,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(setup["with"]["distribution"], "temurin")
         self.assertEqual(setup["with"]["java-version"], "21")
         scope = next(step for step in steps if step.get("id") == "scope")
-        for path in ("backend/", "scripts/", "tests/", "docs/构件设计/数据库设计/", ".github/workflows/"):
-            self.assertIn(path, scope["run"])
+        self.assertEqual(scope["run"], "python scripts/workflow_scope.py backend")
         commands = "\n".join(step.get("run", "") for step in steps)
         order = ["clean verify", "jacoco:merge", "jacoco:report", "scripts/check_backend_coverage.py"]
         positions = [commands.index(command) for command in order]
@@ -140,6 +138,109 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("--redact=100", workflow)
         self.assertIn("--report-format sarif", workflow)
         self.assertIn("actions/upload-artifact", workflow)
+
+    def test_regression_has_schedule_full_entry_and_four_browser_projects(self):
+        import yaml
+
+        workflow = yaml.safe_load((WORKFLOWS / "regression.yml").read_text(encoding="utf-8"))
+        self.assertEqual(workflow["on"]["schedule"], [{"cron": "0 18 * * *"}])
+        self.assertIn("workflow_dispatch", workflow["on"])
+        full_steps = workflow["jobs"]["full-regression"]["steps"]
+        self.assertTrue(any("python scripts/dev_env.py test all" in step.get("run", "")
+                            for step in full_steps))
+        self.assertTrue(any(step.get("if") == "always()" and
+                            step.get("with", {}).get("if-no-files-found") == "error"
+                            for step in full_steps))
+        browser = workflow["jobs"]["browser-regression"]
+        self.assertEqual(browser["strategy"]["matrix"]["project"],
+                         ["chromium", "firefox", "webkit", "mobile-chromium"])
+        commands = "\n".join(step.get("run", "") for step in browser["steps"])
+        self.assertIn("playwright install --with-deps", commands)
+        self.assertIn("--project", commands)
+
+    def test_security_schedules_pinned_dependency_checks(self):
+        import yaml
+
+        workflow = yaml.safe_load((WORKFLOWS / "security.yml").read_text(encoding="utf-8"))
+        self.assertEqual(workflow["on"]["schedule"], [{"cron": "0 18 * * *"}])
+        audit = workflow["jobs"]["dependency-audit"]
+        commands = "\n".join(step.get("run", "") for step in audit["steps"])
+        self.assertIn("npm audit --audit-level=high", commands)
+        self.assertIn("OSV_SCANNER_SHA256", commands)
+        self.assertIn("sha256sum --check", commands)
+        self.assertIn("cyclonedx-maven-plugin:2.9.3:makeAggregateBom", commands)
+        self.assertIn("scan source --no-resolve --format=json", commands)
+        self.assertIn("--lockfile=backend/target/bom.json", commands)
+
+    def test_build_workflow_retests_main_before_packaging_with_pinned_actions(self):
+        import re
+        import yaml
+
+        workflow = yaml.safe_load((WORKFLOWS / "build.yml").read_text(encoding="utf-8"))
+        self.assertEqual(workflow["on"]["push"]["branches"], ["main"])
+        self.assertIn("workflow_dispatch", workflow["on"])
+        self.assertIs(workflow["concurrency"]["cancel-in-progress"], False)
+        self.assertEqual(workflow["permissions"], {"contents": "read", "actions": "read"})
+
+        jobs = workflow["jobs"]
+        expected_checks = {
+            "design-checks",
+            "secret-scan",
+            "frontend-checks",
+            "backend-checks",
+            "browser-checks",
+        }
+        self.assertTrue(expected_checks.issubset(jobs.keys()))
+
+        for job in jobs.values():
+            for step in job.get("steps", []):
+                uses = step.get("uses")
+                if uses:
+                    self.assertRegex(uses, r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}$")
+
+        self.assertEqual(jobs["backend-checks"]["steps"][0]["with"]["fetch-depth"], 0)
+        backend_cmd = "\n".join(s.get("run", "") for s in jobs["backend-checks"]["steps"])
+        for expected in (
+            "clean verify",
+            "jacoco:merge",
+            "jacoco:report",
+            "scripts/check_backend_coverage.py",
+            "scripts/check_migrations.py",
+            "scripts/build_release.py check-rollback",
+            "--resolve-baseline",
+            "tests/integration/test_local_search.py",
+        ):
+            self.assertIn(expected, backend_cmd)
+
+        browser_cmd = "\n".join(s.get("run", "") for s in jobs["browser-checks"]["steps"])
+        self.assertIn("playwright test --project chromium", browser_cmd)
+        self.assertIn("E2E-08", browser_cmd)
+
+        package = jobs["package"]
+        self.assertEqual(package["steps"][0]["with"]["fetch-depth"], 0)
+        self.assertEqual(set(package["needs"]), expected_checks)
+        self.assertIn("success()", package["if"])
+        self.assertIn("refs/heads/main", package["if"])
+        pkg_cmd = "\n".join(s.get("run", "") for s in package["steps"])
+        self.assertIn("scripts/build-images.sh", pkg_cmd)
+        self.assertIn("scripts/build_release.py check-rollback", pkg_cmd)
+        self.assertIn("scripts/build_release.py finalize", pkg_cmd)
+        self.assertIn("--resolve-baseline", pkg_cmd)
+
+        uploads = {
+            step["with"]["name"]: step
+            for step in package["steps"]
+            if step.get("uses", "").startswith("actions/upload-artifact@")
+        }
+        self.assertIn("release-images", uploads)
+        self.assertIn("images.tar", uploads["release-images"]["with"]["path"])
+        self.assertIn("report.json", uploads["release-images"]["with"]["path"])
+        self.assertEqual(uploads["release-images"]["with"]["if-no-files-found"], "error")
+        self.assertEqual(uploads["release-images"]["with"]["retention-days"], 30)
+        self.assertIn("release-manifest", uploads)
+        self.assertIn("build-manifest.json", uploads["release-manifest"]["with"]["path"])
+        self.assertEqual(uploads["release-manifest"]["with"]["if-no-files-found"], "error")
+        self.assertEqual(uploads["release-manifest"]["with"]["retention-days"], 30)
 
     def test_damaged_design_copy_fails(self):
         with tempfile.TemporaryDirectory() as directory:

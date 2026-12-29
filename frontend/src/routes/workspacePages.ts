@@ -12,7 +12,7 @@ export const workspacePages = [
     to: '/researcher/works',
     kind: 'researcher',
     title: '成果展示',
-    description: '检查已选成果的展示状态，并调整本人门户中的排列。',
+    description: '维护代表作说明和本人主页的单项展示范围。',
     status: '展示设置已保存',
   },
   {

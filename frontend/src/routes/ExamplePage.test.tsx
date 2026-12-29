@@ -142,6 +142,11 @@ it.each([
   ['/admin/accounts', '账号管理'],
 ])('工作区地址 %s 加载共享页面与可交互组件', async (path, title) => {
   openPage(path)
+  if (path === '/researcher' || path === '/researcher/works') {
+    expect(await screen.findByRole('heading', { name: title })).toBeTruthy()
+    expect(screen.getByRole('link', { name: '查看认领进度' })).toBeTruthy()
+    return
+  }
   expect(await screen.findByRole('heading', { name: title })).toBeTruthy()
   if (path === '/researcher/account') {
     expect(screen.getByRole('heading', { name: '个人资料' })).toBeTruthy()
@@ -176,10 +181,19 @@ it('从首页进入工作区，切换功能时清空筛选和页码', async () =
   expect(screen.getByText(/第 1 页/)).toBeTruthy()
 })
 
-it('个人工作区支持空结果、加载和重试，重试后保留本页筛选', async () => {
+it('个人工作区未获授权时提供认领入口', async () => {
   openPage()
   fireEvent.click(await screen.findByRole('button', { name: 'researcher01' }))
   fireEvent.click(screen.getByRole('link', { name: '个人工作区' }))
+  expect(await screen.findByRole('heading', { name: '个人门户' })).toBeTruthy()
+  expect(screen.getByRole('link', { name: '查看认领进度' }).getAttribute('href')).toBe(
+    '/researcher/claims',
+  )
+})
+
+it('工作台支持空结果、加载和重试，重试后保留本页筛选', async () => {
+  openPage('/admin')
+  await screen.findByRole('heading', { name: '管理工作台' })
   fireEvent.change(screen.getByRole('textbox'), { target: { value: '不存在' } })
   fireEvent.click(screen.getByRole('button', { name: '应用筛选' }))
   expect(screen.getByText('当前条件下没有记录。')).toBeTruthy()

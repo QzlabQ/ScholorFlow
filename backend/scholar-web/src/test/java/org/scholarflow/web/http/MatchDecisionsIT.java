@@ -502,7 +502,8 @@ class MatchDecisionsIT {
                                 .single())
                 .isEqualTo(2L);
         assertThat(
-                        db.sql("""
+                        db.sql(
+                                        """
                                 SELECT count(*) FROM update_record u JOIN index_task t ON t.update_id=u.id
                                 WHERE u.entity_type='achievement' AND u.entity_id=?
                                   AND u.to_version=2 AND t.action='remove'
@@ -518,7 +519,8 @@ class MatchDecisionsIT {
                                 .single())
                 .isTrue();
         assertThat(
-                        db.sql("""
+                        db.sql(
+                                        """
                                 SELECT r.source_id FROM achievement_source s
                                 JOIN source_record r ON r.id=s.record_id
                                 WHERE s.achievement_id=?
@@ -528,7 +530,8 @@ class MatchDecisionsIT {
                                 .list())
                 .containsExactly(sourceA);
         assertThat(
-                        db.sql("""
+                        db.sql(
+                                        """
                                 SELECT r.source_id FROM achievement_source s
                                 JOIN source_record r ON r.id=s.record_id
                                 WHERE s.achievement_id=?

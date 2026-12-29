@@ -19,6 +19,7 @@ export function Button({
   className = '',
   disabled,
   loading = false,
+  onClick,
   ref,
   type = 'button',
   variant = 'primary',
@@ -27,6 +28,11 @@ export function Button({
   return (
     <button
       {...props}
+      onClick={(event) => {
+        // WebKit 点击按钮时可能保留原焦点。弹窗打开前先让它记住触发按钮。
+        if (props['aria-haspopup'] === 'dialog') event.currentTarget.focus()
+        onClick?.(event)
+      }}
       aria-busy={loading || undefined}
       className={`inline-flex min-h-9 items-center justify-center gap-2 rounded-(--radius-sm) border px-4 font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-55 ${variants[variant]} ${className}`}
       disabled={disabled || loading}

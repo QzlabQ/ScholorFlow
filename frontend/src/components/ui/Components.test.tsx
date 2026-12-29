@@ -59,7 +59,9 @@ it('returns focus to the trigger when Escape closes the confirmation dialog', ()
     const [open, setOpen] = useState(false)
     return (
       <>
-        <Button onClick={() => setOpen(true)}>删除成果</Button>
+        <Button aria-haspopup="dialog" onClick={() => setOpen(true)}>
+          删除成果
+        </Button>
         <ConfirmDialog
           confirmLabel="确认删除"
           description="删除后无法恢复。"
@@ -74,7 +76,8 @@ it('returns focus to the trigger when Escape closes the confirmation dialog', ()
 
   render(<DialogExample />)
   const trigger = screen.getByRole('button', { name: '删除成果' })
-  trigger.focus()
+  // 模拟点击前焦点仍在其他位置的浏览器。
+  expect(document.activeElement).not.toBe(trigger)
   fireEvent.click(trigger)
 
   const dialog = screen.getByRole('alertdialog', { name: '确认删除成果' })

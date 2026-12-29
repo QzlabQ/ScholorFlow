@@ -228,13 +228,14 @@ export function DecisionPanel({
           </Button>
           <Button
             className="ml-auto"
+            aria-haspopup="dialog"
             variant="danger"
             disabled={!canDecide}
             onClick={() => decide(false)}
           >
             驳回候选
           </Button>
-          <Button disabled={!canAccept} onClick={() => decide(true)}>
+          <Button aria-haspopup="dialog" disabled={!canAccept} onClick={() => decide(true)}>
             {signature ? '确认署名' : '合并对象'}
           </Button>
         </div>

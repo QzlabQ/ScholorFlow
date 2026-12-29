@@ -11,6 +11,7 @@ import { PublicSearchPage } from './PublicSearchPage'
 import { canVisit, workspacePages, type WorkspacePage } from './workspacePages'
 import { WorkspacePreview } from './WorkspacePreview'
 
+const ReviewRoute = lazy(() => import('./ReviewCorrectionsRoute'))
 const CorrectionsRoute = lazy(() => import('./CorrectionsRoute'))
 const AchievementReviews = lazy(() => import('@/features/admin/AchievementReviews'))
 const ClaimReviewRoute = lazy(() => import('./ClaimReviewRoute'))
@@ -78,6 +79,12 @@ function Workspace({ page }: { page?: WorkspacePage }) {
       </AdminLayout>
     )
   }
+  if (allowed && page.to === '/admin/corrections')
+    return (
+      <Suspense fallback={<LoadingState label="正在加载纠错办理" />}>
+        <ReviewRoute />
+      </Suspense>
+    )
   if (!allowed) {
     return (
       <PublicLayout>

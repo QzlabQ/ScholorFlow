@@ -544,6 +544,7 @@ class CorrectionsIT {
                     .isOne();
             assertThat(readJson(get(path, reporter)).path("state").asString())
                     .isEqualTo("accepted");
+            verifyRedelivery(database, jdbc, admin, reporter, path);
             String rejected = submitCase(jdbc, reporter, "achievement", work, 2);
             assertThat(
                             write(
@@ -567,6 +568,71 @@ class CorrectionsIT {
                                     .query(Long.class)
                                     .single())
                     .isEqualTo(2);
+        }
+    }
+
+    private void verifyRedelivery(
+            RoleDatabase database, JdbcClient jdbc, Client admin, Client reporter, String path)
+            throws Exception {
+        UUID target = UUID.fromString(path.substring(path.lastIndexOf('/') + 1));
+        UUID event =
+                jdbc.sql(
+                                "SELECT id FROM notification_event WHERE target_id=? AND status='accepted'")
+                        .param(target)
+                        .query(UUID.class)
+                        .single();
+        String endpoint = "/api/v1/notifications/" + event + "/redeliveries";
+        Map<String, Object> body =
+                Map.of("channel", "email", "expected_attempt_no", 4, "reason", "渠道已恢复");
+        try (var connection = database.openConnection(RoleDatabase.Role.WORKER);
+                var context = new AnnotationConfigApplicationContext()) {
+            connection.setAutoCommit(false);
+            var worker = JdbcClient.create(new SingleConnectionDataSource(connection, true));
+            context.registerBean(JdbcClient.class, () -> worker);
+            context.register(DeliveryConfiguration.class);
+            context.refresh();
+            var queue = context.getBean(DeliveryQueue.class);
+            // 只推进本申请的计划时间，不等待真实退避间隔。
+            for (int attempt = 2; attempt <= 4; attempt++) {
+                assertThat(
+                                worker.sql(
+                                                "UPDATE delivery_attempt SET scheduled_at=now() WHERE event_id=? AND attempt_no=? AND state='pending'")
+                                        .params(event, attempt)
+                                        .update())
+                        .isOne();
+                assertThat(
+                                queue.deliverNext(
+                                        (channel, message) -> {
+                                            assertThat(message.targetId()).isEqualTo(target);
+                                            return DeliveryQueue.Result.TIMEOUT;
+                                        }))
+                        .isTrue();
+                connection.commit();
+            }
+            assertThat(write(endpoint, reporter, UUID.randomUUID(), body).getStatus())
+                    .isEqualTo(403);
+            var key = UUID.randomUUID();
+            assertThat(write(endpoint, admin, key, body).getStatus()).isEqualTo(202);
+            assertThat(
+                            queue.deliverNext(
+                                    (channel, message) -> {
+                                        assertThat(message.targetId()).isEqualTo(target);
+                                        assertThat(channel).isEqualTo("email");
+                                        return DeliveryQueue.Result.SENT;
+                                    }))
+                    .isTrue();
+            connection.commit();
+            assertThat(write(endpoint, admin, key, body).getStatus()).isEqualTo(202);
+            assertThat(write(endpoint, admin, UUID.randomUUID(), body).getStatus()).isEqualTo(409);
+            assertThat(
+                            jdbc.sql(
+                                            "SELECT state FROM delivery_attempt WHERE event_id=? ORDER BY attempt_no")
+                                    .param(event)
+                                    .query(String.class)
+                                    .list())
+                    .containsExactly("failed", "failed", "failed", "failed", "sent");
+            assertThat(readJson(get(path, reporter)).path("state").asString())
+                    .isEqualTo("accepted");
         }
     }
 

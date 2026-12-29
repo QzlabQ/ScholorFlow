@@ -15,7 +15,7 @@ from urllib.request import urlopen
 from urllib.parse import urlencode
 from uuid import uuid5, NAMESPACE_URL
 
-from dev_env import ROOT
+from dev_env import ROOT, project_python
 from dev_runtime import check_docker
 
 REPORTS = ROOT / ".local/test-runs/performance"
@@ -216,7 +216,9 @@ def run() -> int:
         values = settings(os.environ)
         info = containers()
         report["container_ids"] = {name: detail["Id"][:12] for name, detail in info.items()}
-        seeded = subprocess.run([sys.executable, str(ROOT / "scripts/data/seed.py"),
+        local_python = project_python(ROOT)
+        seeded = subprocess.run([str(local_python) if local_python.is_file() else sys.executable,
+                                 str(ROOT / "scripts/data/seed.py"),
                                  "performance", "--performance"], cwd=ROOT,
                                 env=dict(os.environ, **values), capture_output=True, text=True, check=False)
         if seeded.returncode:

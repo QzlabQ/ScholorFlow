@@ -14,6 +14,22 @@ def sample(metric, value, **tags):
 
 
 class PerformanceTests(unittest.TestCase):
+    def test_seed_prefers_project_python(self):
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as directory:
+            python = Path(directory) / "python"
+            python.touch()
+            with (patch.object(performance, "project_python", return_value=python),
+                  patch.object(performance, "REPORTS", Path(directory)),
+                  patch.object(performance, "settings", return_value={}),
+                  patch.object(performance, "containers", return_value={}),
+                  patch.object(performance.subprocess, "run",
+                               return_value=SimpleNamespace(returncode=1)) as run):
+                self.assertEqual(performance.run(), 1)
+            self.assertEqual(run.call_args.args[0][0], str(python))
+            self.assertEqual(run.call_args.args[0][1], str(performance.ROOT / "scripts/data/seed.py"))
+
     def test_p95_uses_190th_of_200_and_keeps_retry_separate(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "raw.json"

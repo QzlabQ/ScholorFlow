@@ -417,6 +417,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if arguments.command in ("check", "test"):
             if arguments.command == "test" and arguments.test_kind == "performance":
+                python = project_python(ROOT)
+                if python.is_file():
+                    return subprocess.call([python, ROOT / "scripts/performance.py"])
                 from performance import run
                 return run()
             from test_entry import run

@@ -51,6 +51,7 @@ export function SessionProvider({
     initialized: result.data !== undefined,
     authenticate: auth.authenticate,
     logout: auth.logout,
+    expire: auth.expire,
     account: error ? null : (session?.account ?? null),
     expired: result.data?.expired ?? false,
     loading: result.isPending,

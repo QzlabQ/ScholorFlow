@@ -43,12 +43,18 @@ function reply(init: RequestInit | undefined, data: object = {}, status = 200, e
   return Response.json({ request_id: id, schema_version: '1.0', ...data }, { status, headers })
 }
 
-function stub(handle: typeof fetch) {
+function stub(handle: typeof fetch, onSessionExpired?: () => void) {
   const transport = vi.fn<typeof fetch>(async (url, init) => {
     if (url === csrf) return reply(init, { csrf_token: 'csrf-' + crypto.randomUUID() })
     return handle(url, init)
   })
-  return { api: createApiClient({ fetch: transport }), transport }
+  return {
+    api: createApiClient({
+      fetch: transport,
+      ...(onSessionExpired ? { onSessionExpired } : {}),
+    }),
+    transport,
+  }
 }
 
 it.each([
@@ -506,6 +512,29 @@ it('校验禁止缓存指令和身份验证提示，忽略普通读取响应中�
   await expect(api.get(me)).rejects.toMatchObject({ code: 'INVALID_RESPONSE', status: 200 })
   await expect(api.get(me)).rejects.toMatchObject({ code: 'INVALID_RESPONSE', status: 401 })
   await expect(api.get(me)).resolves.toMatchObject({ receiptToken: null })
+})
+
+it('改密的 401 留给页面区分原密码错误，不触发通用会话过期处理', async () => {
+  const onSessionExpired = vi.fn()
+  const { api } = stub(
+    async (_, init) =>
+      reply(init, { code: 'UNAUTHENTICATED', message: '原密码不正确' }, 401, {
+        'WWW-Authenticate': 'Session realm="ScholarFlow"',
+      }),
+    onSessionExpired,
+  )
+  await expect(
+    api
+      .prepare('put', '/accounts/me/password', {
+        body: {
+          expected_version: 1,
+          current_password: 'wrong-password',
+          new_password: 'long-new-password',
+        },
+      })
+      .send(),
+  ).rejects.toMatchObject({ status: 401, code: 'UNAUTHENTICATED' })
+  expect(onSessionExpired).not.toHaveBeenCalled()
 })
 
 it('错误只给出安全提示和必要的校验信息，限流读取 Retry-After', async () => {

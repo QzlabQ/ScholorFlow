@@ -66,7 +66,8 @@ def migrate(container: str, database: str) -> list[dict[str, str]]:
 
 def fixture(container: str, database: str) -> dict[str, str]:
     ids = {key: str(uuid.uuid4()) for key in ("account", "source", "record", "record2", "withdrawn", "retained", "scholar", "portal", "claim")}
-    marker = uuid.uuid4().hex[:12]
+    # 出处路径中的连续数字可能触发后台的联系方式检查。
+    marker = uuid.uuid4().hex[:12].translate(str.maketrans("0123456789", "ghijklmnop"))
     sql(container, database, f"""
         BEGIN;
         SET LOCAL search_path=scholar,pg_catalog;
@@ -192,11 +193,23 @@ def check_hits(node: str, index: str, expected: set[str]) -> None:
     if request(node, "GET", index + "/_count")["count"] != len(expected):
         raise RehearsalError("索引文档总数与公开范围不符")
     result = request(node, "POST", index + "/_search",
-                     {"query": {"match": {"title": "样本"}}, "track_total_hits": True})
+                     {"query": {"bool": {
+                         "must": [{"match": {"title": "样本"}}],
+                         "filter": [{"term": {"visibility": "public"}},
+                                    {"term": {"review_status": "reviewed"}}],
+                     }}, "track_total_hits": True})
     hits = result["hits"]
     if (result["timed_out"] or result["_shards"]["failed"] or hits["total"]["value"] != len(expected)
             or {hit["_id"] for hit in hits["hits"]} != expected):
         raise RehearsalError("索引命中与核实后的公开范围不符")
+    for hit in hits["hits"]:
+        doc = hit.get("_source", {})
+        title = doc.get("title_normalized")
+        version = doc.get("record_version")
+        if (doc.get("achievement_id") != hit["_id"] or type(version) is not int or version < 1
+                or not isinstance(title, str) or not title.strip()
+                or not isinstance(doc.get("quality_flags"), list)):
+            raise RehearsalError("检索候选字段不符合网站要求")
 
 
 def rebuild(node: str, container: str, database: str, expected: set[str], *, initial: bool) -> None:
@@ -204,8 +217,10 @@ def rebuild(node: str, container: str, database: str, expected: set[str], *, ini
     mapping = ROOT / "docs/构件设计/数据库设计/css/achievement.json"
     request(node, "PUT", index, json.loads(mapping.read_text(encoding="utf8")))
     rows = sql(container, database, """
-        SELECT json_build_object('achievement_id',id,'title',title,'record_version',record_version)
-        FROM scholar.public_work;
+        SELECT json_build_object('achievement_id',w.id,'title',w.title,'record_version',w.record_version,
+                                 'visibility','public','review_status','reviewed','year',w.year,
+                                 'title_normalized',a.title_normalized,'quality_flags',a.quality_flags)
+        FROM scholar.public_work w JOIN scholar.achievement a ON a.id=w.id;
     """)
     for row in rows.splitlines():
         doc = json.loads(row)

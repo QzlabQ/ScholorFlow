@@ -61,6 +61,9 @@ it('缺失或受保护字段显示说明，关联机构可继续查看', async (
 it('机构详情可进入上级机构并检索本机构成果', async () => {
   openPage('/institutions/00000000-0000-4000-8000-000000000022')
   await waitFor(() => expect(screen.getByRole('heading', { name: '海岚研究院' })).toBeTruthy())
+  expect(screen.getByRole('link', { name: '机构资料纠错' }).getAttribute('href')).toBe(
+    '/corrections?target_type=institution&target_id=00000000-0000-4000-8000-000000000022&expected_version=2',
+  )
   fireEvent.click(screen.getByRole('link', { name: '查看上级机构' }))
   await waitFor(() => expect(screen.getByRole('heading', { name: '青禾大学' })).toBeTruthy())
   fireEvent.click(screen.getByRole('link', { name: '检索该机构的公开成果' }))

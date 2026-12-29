@@ -23,6 +23,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # 发布兼容性测试需要比较本次提交与父提交的迁移文件。
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
@@ -47,7 +50,7 @@ jobs:
       - name: Install fixed toolchain and browser
         run: |
           npm install --global npm@11.21.3
-          python -m pip install --requirement docs/构件设计/接口设计/requirements.txt psycopg2-binary==2.9.11
+          python -m pip install --requirement docs/构件设计/接口设计/requirements.txt --requirement scripts/data/requirements.txt psycopg2-binary==2.9.11
           if [[ ! -x /usr/lib/postgresql/16/bin/initdb ]]; then
             sudo apt-get update
             sudo apt-get install -y postgresql-16 postgresql-client-16

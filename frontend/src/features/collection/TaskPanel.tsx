@@ -136,7 +136,11 @@ export function TaskPanel({ access, id, close, repeat }: Props) {
                 key={action}
                 variant={action === 'stop' ? 'danger' : 'primary'}
                 disabled={locked || isFetching}
-                onClick={() => ask({ task, action })}
+                aria-haspopup="dialog"
+                onClick={(event) => {
+                  event.currentTarget.focus()
+                  ask({ task, action })
+                }}
               >
                 {actions[action]}
               </Button>

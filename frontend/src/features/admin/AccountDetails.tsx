@@ -85,7 +85,11 @@ export function AccountDetails(props: Props) {
             <Button
               variant={profile.enabled ? 'danger' : 'secondary'}
               disabled={busy}
-              onClick={() => ask({ kind: 'status', profile })}
+              aria-haspopup="dialog"
+              onClick={(event) => {
+                event.currentTarget.focus()
+                ask({ kind: 'status', profile })
+              }}
             >
               {profile.enabled ? '停用账号' : '启用账号'}
             </Button>

@@ -68,7 +68,7 @@ class TestEntryTests(unittest.TestCase):
 
     def test_docker_guard_rejects_connection_overrides(self):
         with (patch.object(test_entry.shutil, "which", return_value="docker"),
-              patch.dict(test_entry.os.environ, {"DOCKER_HOST": "tcp://remote.example:2375"}),
+              patch.object(test_entry.os, "environ", {"DOCKER_HOST": "tcp://remote.example:2375"}),
               patch.object(test_entry, "check_docker", side_effect=ValueError("远程 Docker")) as guard):
             with self.assertRaisesRegex(ValueError, "远程 Docker"):
                 test_entry._integration_guard()

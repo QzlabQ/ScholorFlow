@@ -302,8 +302,8 @@ export function PublicSearchPage() {
             />
           </div>
         </section>
-        <div className="shell mt-6 grid grid-cols-[300px_minmax(0,1fr)] items-start gap-6 pb-12">
-          <aside className="sample-panel grid gap-5 p-4" aria-label="检索筛选">
+        <div className="shell mt-6 grid grid-cols-1 items-start gap-6 pb-12 lg:grid-cols-[300px_minmax(0,1fr)]">
+          <aside className="sample-panel grid gap-5 p-4 max-lg:order-last" aria-label="检索筛选">
             <section>
               <h2 className="mb-2 px-2 text-sm font-bold">年份</h2>
               <YearRange

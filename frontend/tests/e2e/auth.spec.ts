@@ -20,7 +20,18 @@ async function mockSession(page: Page, register: boolean) {
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request()
     const cookies = await request.headerValue('cookie')
-    const signedIn = cookies?.split('; ').includes(`__Host-sf_session=${cookie}`) ?? false
+    // WebKit 拦截请求时可能还没有附上 Cookie。只在这种情况下查本次 URL 可用的会话。
+    const signedIn =
+      cookies === null && page.context().browser()?.browserType().name() === 'webkit'
+        ? (await page.context().cookies(request.url())).some(
+            (item) =>
+              item.name === '__Host-sf_session' &&
+              item.value === cookie &&
+              item.secure &&
+              item.httpOnly &&
+              item.sameSite === 'Lax',
+          )
+        : (cookies?.split('; ').includes(`__Host-sf_session=${cookie}`) ?? false)
     const csrf = signedIn ? sessionToken : guestToken
     const method = request.method()
     const path = new URL(request.url()).pathname

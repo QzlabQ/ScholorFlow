@@ -41,7 +41,7 @@ export function AuthPage({ mode }: { mode: Mode }) {
     <main className="grid min-h-[calc(100dvh-58px)] place-items-center bg-[#fafafa] py-8 text-[#1f2937] [--primary:#1a56db] [--muted:#61616b]">
       <section
         aria-labelledby="auth-title"
-        className="w-[432px] rounded-xl border border-[#eaeaea] bg-white px-9 py-8"
+        className="w-[min(432px,100vw-32px)] rounded-xl border border-[#eaeaea] bg-white px-5 py-8 sm:px-9"
       >
         <h1
           id="auth-title"

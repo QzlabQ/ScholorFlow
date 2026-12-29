@@ -23,6 +23,7 @@
     "test:real:claims": "playwright test --config playwright.real.config.ts",
     "test:coverage": "vitest run --coverage",
     "test:real:search": "playwright test -c playwright.search.config.ts",
+    "test:real:import-review": "playwright test -c playwright.import-review.config.ts",
     "check": "npm run api:check && npm run lint && npm run format:check && npm run test:coverage && npm run build"
   },
   "dependencies": {

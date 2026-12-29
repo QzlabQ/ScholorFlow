@@ -148,6 +148,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(workflow["on"]["schedule"], [{"cron": "0 18 * * *"}])
         self.assertIn("workflow_dispatch", workflow["on"])
         full_steps = workflow["jobs"]["full-regression"]["steps"]
+        self.assertEqual(full_steps[0]["with"]["fetch-depth"], 0)
+        install = next(step["run"] for step in full_steps if "pip install" in step.get("run", ""))
+        self.assertIn("--requirement scripts/data/requirements.txt", install)
         self.assertTrue(any("python scripts/dev_env.py test all" in step.get("run", "")
                             for step in full_steps))
         self.assertTrue(any(step.get("if") == "always()" and

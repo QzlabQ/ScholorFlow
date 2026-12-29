@@ -62,7 +62,7 @@ export function PublicLayout({
   return (
     <>
       <header className="border-b border-[#eaeaea] bg-surface text-[#111]">
-        <div className="shell flex h-[57px] items-center gap-10">
+        <div className="shell flex flex-wrap items-center gap-x-3 gap-y-2 pt-3 lg:h-[57px] lg:gap-10 lg:pt-0">
           <Link
             aria-label="ScholarFlow 首页"
             className="flex items-center gap-2 text-[17px] font-bold tracking-tight"
@@ -79,7 +79,10 @@ export function PublicLayout({
             </svg>
             <span aria-hidden="true">ScholarFlow</span>
           </Link>
-          <nav aria-label="公开页面" className="flex h-full gap-5">
+          <nav
+            aria-label="公开页面"
+            className="flex h-11 justify-between gap-2 max-lg:order-last max-lg:w-full lg:h-full lg:gap-5"
+          >
             {Object.entries(links).map(([to, label]) => (
               <Link
                 key={to}
@@ -92,7 +95,10 @@ export function PublicLayout({
             ))}
           </nav>
           {!authPage && (
-            <nav aria-label="账号与工作区" className="ml-auto flex items-center gap-5">
+            <nav
+              aria-label="账号与工作区"
+              className="ml-auto flex flex-wrap items-center gap-3 lg:gap-5"
+            >
               <HeaderActions />
             </nav>
           )}

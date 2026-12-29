@@ -33,7 +33,6 @@
 
 @layer base {
   body {
-    min-width: 1080px;
     background: var(--canvas);
     color: var(--text);
     font:

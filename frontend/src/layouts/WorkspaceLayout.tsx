@@ -21,12 +21,12 @@ export function WorkspaceLayout({ children, kind, title }: WorkspaceLayoutProps)
     <div className="min-h-screen bg-(--canvas)">
       <aside
         aria-label={workspaceName}
-        className="fixed inset-y-0 left-0 flex w-60 flex-col overflow-y-auto bg-ink px-4 py-6 text-white"
+        className="flex flex-col overflow-y-auto bg-ink px-4 py-3 text-white lg:fixed lg:inset-y-0 lg:left-0 lg:w-60 lg:py-6"
       >
-        <Link className="mb-8 px-3 text-xl font-bold" to="/">
+        <Link className="mb-2 px-3 text-xl font-bold lg:mb-8" to="/">
           ScholarFlow
         </Link>
-        <nav aria-label={`${workspaceName}导航`} className="grid gap-1">
+        <nav aria-label={`${workspaceName}导航`} className="flex flex-wrap gap-1 lg:grid">
           {items.map((item) => (
             <Link
               aria-current={matchPath(item.to, pathname) ? 'page' : undefined}
@@ -39,8 +39,8 @@ export function WorkspaceLayout({ children, kind, title }: WorkspaceLayoutProps)
           ))}
         </nav>
       </aside>
-      <div className="ml-60 min-h-screen">
-        <header className="flex h-[var(--header-h)] items-center justify-between border-b border-line bg-surface px-8">
+      <div className="min-h-screen lg:ml-60">
+        <header className="flex min-h-[var(--header-h)] flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-4 lg:px-8">
           <h1 className="text-lg font-bold text-ink">{title}</h1>
           <div className="flex items-center gap-6">
             <Link className="text-sm font-semibold text-primary hover:underline" to="/">

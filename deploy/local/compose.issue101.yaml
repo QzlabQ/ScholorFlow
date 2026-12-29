@@ -1,0 +1,59 @@
+name: scholarflow-issue101
+
+services:
+  postgres-test:
+    image: postgres:16.16
+    entrypoint: ["/bin/sh", "/opt/scholarflow/postgres.sh"]
+    command: ["postgres"]
+    environment:
+      POSTGRES_DB: scholarflow_test
+      POSTGRES_USER: sf_bootstrap
+      SF_DB_MIGRATION_USER: sf_migration_test
+      SF_DB_MIGRATION_PASSWORD: ${SF_TEST_DB_MIGRATION_PASSWORD:?set SF_TEST_DB_MIGRATION_PASSWORD}
+      SF_DB_WEB_USER: sf_web_test
+      SF_DB_WEB_PASSWORD: ${SF_TEST_DB_WEB_PASSWORD:?set SF_TEST_DB_WEB_PASSWORD}
+      SF_DB_WORKER_USER: sf_worker_test
+      SF_DB_WORKER_PASSWORD: ${SF_TEST_DB_WORKER_PASSWORD:?set SF_TEST_DB_WORKER_PASSWORD}
+      POSTGRES_INITDB_ARGS: --encoding=UTF8
+      TZ: UTC
+    ports:
+      - "127.0.0.1:25433:5432"
+    volumes:
+      - ./postgres.sh:/opt/scholarflow/postgres.sh:ro
+      - ./roles.sql:/docker-entrypoint-initdb.d/10-roles.sql:ro
+    tmpfs:
+      - /run/sf-admin
+      - /var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          pg_isready -h 127.0.0.1 -U "$${SF_DB_MIGRATION_USER}" -d "$${POSTGRES_DB}" &&
+          PGPASSWORD="$${SF_DB_MIGRATION_PASSWORD}"
+          psql -Xw -h 127.0.0.1 -U "$${SF_DB_MIGRATION_USER}" -d "$${POSTGRES_DB}"
+          -Atc "SELECT NOT rolsuper FROM pg_roles WHERE rolname = current_user" | grep -qx t
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  search-test:
+    image: docker.elastic.co/elasticsearch/elasticsearch:7.10.2
+    environment:
+      cluster.name: scholarflow-test
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms1g -Xmx1g
+      TZ: UTC
+    ports:
+      - "127.0.0.1:29201:9200"
+    tmpfs:
+      - /usr/share/elasticsearch/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - curl --fail --silent --show-error 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=2s' >/dev/null
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s

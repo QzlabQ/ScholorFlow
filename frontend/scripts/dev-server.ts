@@ -11,7 +11,7 @@ const apiPath = /^\/api\/v1(?:\/[\w-]+)*\/?(?:\?|$)/
 function apiProxy(): ProxyOptions {
   const urls = new WeakMap<IncomingMessage, string>()
   return {
-    target: 'http://127.0.0.1:8080',
+    target: `http://127.0.0.1:${process.env.SF_DEV_API_PORT ?? '8080'}`,
     changeOrigin: false,
     bypass(req) {
       const url = req.url ?? ''
@@ -43,7 +43,11 @@ function apiProxy(): ProxyOptions {
 }
 
 export function devServer({ command, mode, isPreview }: ConfigEnv): ServerOptions {
-  const local = { host: '127.0.0.1', port: 5173, strictPort: true }
+  const local = {
+    host: '127.0.0.1',
+    port: Number(process.env.SF_DEV_PORT ?? '5173'),
+    strictPort: true,
+  }
   if (command !== 'serve' || isPreview || mode !== 'https') return local
 
   const cert = fileURLToPath(new URL('../../.local/https/localhost.pem', import.meta.url))

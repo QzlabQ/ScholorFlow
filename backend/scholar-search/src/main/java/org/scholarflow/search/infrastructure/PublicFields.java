@@ -47,7 +47,18 @@ final class PublicFields {
         String records =
                 switch (kind) {
                     case ACHIEVEMENT ->
-                            "SELECT record_id FROM achievement_source WHERE achievement_id=:id";
+                            """
+                            WITH RECURSIVE merged(id) AS (
+                              SELECT :id::uuid
+                              UNION
+                              SELECT m.absorbed_id FROM merge_event m
+                              JOIN match_candidate c ON c.id=m.candidate_id
+                              JOIN merged parent ON parent.id=m.master_id
+                              WHERE c.entity_type='achievement' AND m.rollback_log_id IS NULL
+                            )
+                            SELECT record_id FROM achievement_source
+                            WHERE achievement_id IN (SELECT id FROM merged)
+                            """;
                     case SCHOLAR ->
                             "SELECT record_id FROM profile_source WHERE scholar_id=:id AND"
                                     + " display_allowed";

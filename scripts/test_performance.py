@@ -1,6 +1,9 @@
 """T-18 measurement and environment guards."""
 
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,6 +17,16 @@ def sample(metric, value, **tags):
 
 
 class PerformanceTests(unittest.TestCase):
+    def test_script_entry_runs_preflight_and_returns_failure(self):
+        environment = {key: value for key, value in os.environ.items()
+                       if not key.startswith("SF_")}
+        result = subprocess.run([sys.executable, str(performance.ROOT / "scripts/performance.py")],
+                                cwd=performance.ROOT, env=environment, capture_output=True,
+                                text=True, check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("缺少隔离性能环境配置", result.stderr)
+        self.assertIn("报告：", result.stdout)
+
     def test_seed_prefers_project_python(self):
         from types import SimpleNamespace
 

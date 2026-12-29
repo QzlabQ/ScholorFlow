@@ -36,6 +36,17 @@ def complete_required_values(**overrides: str) -> dict[str, str]:
 
 
 class ConfigTests(unittest.TestCase):
+    def test_performance_entry_prefers_project_python(self):
+        from dev_env import main
+
+        with tempfile.TemporaryDirectory() as directory:
+            python = Path(directory) / "python"
+            python.touch()
+            with (patch("dev_env.project_python", return_value=python),
+                  patch("dev_env.subprocess.call", return_value=7) as call):
+                self.assertEqual(main(["test", "performance"]), 7)
+            call.assert_called_once_with([python, ROOT / "scripts/performance.py"])
+
     def test_process_environment_overrides_local_file(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / ".env.local"

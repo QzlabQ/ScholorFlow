@@ -54,6 +54,7 @@ class SourcesIT {
                 var workerConn = db.openConnection(RoleDatabase.Role.WORKER)) {
             mvc =
                     MockMvcBuilders.webAppContextSetup((WebApplicationContext) app)
+                            .alwaysDo(OperationEvidence::capture)
                             .addFilters(app.getBean(ApiFilter.class))
                             .build();
             mapper = app.getBean(ObjectMapper.class);

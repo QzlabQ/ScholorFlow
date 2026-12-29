@@ -50,6 +50,7 @@ class RegistrationIT {
         context = database.start(WebApplication.class, storage, RoleDatabase.Role.WEB);
         mvc =
                 MockMvcBuilders.webAppContextSetup((WebApplicationContext) context)
+                        .alwaysDo(OperationEvidence::capture)
                         .addFilters(context.getBean(ApiFilter.class))
                         .build();
         jdbc = context.getBean(JdbcClient.class);

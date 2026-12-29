@@ -122,8 +122,8 @@ jobs:
             sudo apt-get install -y postgresql-16 postgresql-client-16
           fi
           echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
-          python -m pip install psycopg2-binary==2.9.11
-          python -m unittest -v test_migrate test_backend_coverage test_dev_env test_dev_runtime
+          python -m pip install psycopg2-binary==2.9.11 PyYAML==6.0.5
+          python -m unittest -v test_migrate test_backend_coverage test_operations test_dev_env test_dev_runtime
 
       - name: Check formatting, compile and run JUnit and integration tests
         if: steps.scope.outputs.run != 'false'
@@ -135,7 +135,9 @@ jobs:
 
       - name: Check module coverage
         if: steps.scope.outputs.run != 'false'
-        run: python scripts/check_backend_coverage.py >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          python scripts/check_backend_coverage.py >> "$GITHUB_STEP_SUMMARY"
+          python scripts/check_operations.py >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check migrations, transactions and concurrent decisions
         if: steps.scope.outputs.run != 'false'
@@ -152,6 +154,7 @@ jobs:
           name: backend-coverage
           path: |
             backend/target/coverage.md
+            backend/target/operations.md
             backend/scholar-*/target/site/jacoco/
           if-no-files-found: error
           retention-days: 14

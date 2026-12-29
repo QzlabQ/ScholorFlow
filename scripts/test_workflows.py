@@ -120,7 +120,8 @@ class WorkflowTests(unittest.TestCase):
         scope = next(step for step in steps if step.get("id") == "scope")
         self.assertEqual(scope["run"], "python scripts/workflow_scope.py backend")
         commands = "\n".join(step.get("run", "") for step in steps)
-        order = ["clean verify", "jacoco:merge", "jacoco:report", "scripts/check_backend_coverage.py"]
+        order = ["clean verify", "jacoco:merge", "jacoco:report", "scripts/check_backend_coverage.py",
+                 "scripts/check_operations.py"]
         positions = [commands.index(command) for command in order]
         self.assertEqual(positions, sorted(positions))
         self.assertIn('jacoco.dataFile="$PWD/target/jacoco.exec"', commands)
@@ -130,6 +131,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("always()", upload["if"])
         self.assertEqual(upload["with"]["if-no-files-found"], "error")
         self.assertIn("backend/scholar-*/target/site/jacoco/", upload["with"]["path"])
+        self.assertIn("backend/target/operations.md", upload["with"]["path"])
 
     def test_security_scan_uses_redacted_sarif_report(self):
         workflow = (WORKFLOWS / "security.yml").read_text(encoding="utf-8")

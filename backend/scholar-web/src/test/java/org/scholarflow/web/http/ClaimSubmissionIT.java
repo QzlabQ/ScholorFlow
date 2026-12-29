@@ -59,6 +59,7 @@ class ClaimSubmissionIT {
         mapper = app.getBean(ObjectMapper.class);
         mvc =
                 MockMvcBuilders.webAppContextSetup((WebApplicationContext) app)
+                        .alwaysDo(OperationEvidence::capture)
                         .addFilters(app.getBean(ApiFilter.class))
                         .build();
         reviewer = user(true);

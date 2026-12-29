@@ -61,6 +61,7 @@ class MatchDecisionsIT {
         app = database.start(WebApplication.class, root, RoleDatabase.Role.WEB);
         mvc =
                 MockMvcBuilders.webAppContextSetup((WebApplicationContext) app)
+                        .alwaysDo(OperationEvidence::capture)
                         .addFilters(app.getBean(ApiFilter.class))
                         .build();
         db = app.getBean(JdbcClient.class);

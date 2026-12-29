@@ -7,14 +7,150 @@ import static org.scholarflow.search.api.IndexSync.Result.*;
 import java.time.OffsetDateTime;
 import java.util.*;
 import org.junit.jupiter.api.Test;
+import org.scholarflow.common.api.AuditTrail;
+import org.scholarflow.common.api.Operator;
+import org.scholarflow.common.api.RequestContext;
 import org.scholarflow.common.testing.RoleDatabase;
+import org.scholarflow.notification.infrastructure.AuditConfiguration;
+import org.scholarflow.processing.api.MatchDecisions;
+import org.scholarflow.processing.infrastructure.JdbcMatchDecisions;
 import org.scholarflow.search.api.IndexKind;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 class IndexSyncIT extends IndexFixture {
+    @Test
+    void issue101RealUndoRejectsOldIndexTasksAndRestoresSeparateSources() throws Exception {
+        UUID master = paper(2024);
+        UUID absorbed = paper(2024);
+        jdbc.sql("UPDATE paper SET doi=NULL WHERE achievement_id=?").param(absorbed).update();
+        UUID secondSource;
+        try (var sourceConnection = database.openConnection(RoleDatabase.Role.WEB)) {
+            secondSource =
+                    JdbcClient.create(new SingleConnectionDataSource(sourceConnection, true))
+                            .sql(
+                                    "INSERT INTO data_source(source_name,endpoint,license_note,verified_at,enabled) "
+                                            + "VALUES ('second catalog','https://example.invalid/second','test',now(),true) RETURNING id")
+                            .query(UUID.class)
+                            .single();
+        }
+        UUID extraRecord =
+                insert(
+                        "INSERT INTO source_record(source_id,source_record_id,source_url,collected_at,last_seen_at,license_note,raw_ref,digest) "
+                                + "VALUES (?,'second','https://example.invalid/second/item',now(),now(),'test','private-key',repeat('c',64)) RETURNING id",
+                        secondSource);
+        jdbc.sql("INSERT INTO achievement_source(achievement_id,record_id) VALUES (?,?)")
+                .params(absorbed, extraRecord)
+                .update();
+        visibility(absorbed, "private");
+        drainSync();
+        assertThat(hits(ACHIEVEMENT, master).size()).isOne();
+        assertThat(hits(ACHIEVEMENT, absorbed).size()).isZero();
+        UUID oldMaster = task(master, 1);
+        UUID oldAbsorbed = task(absorbed, 2);
+        UUID candidateId = candidate(master, absorbed);
+
+        try (var connection = database.openConnection(RoleDatabase.Role.WEB);
+                var context = new AnnotationConfigApplicationContext()) {
+            var dataSource = new SingleConnectionDataSource(connection, true);
+            var web = JdbcClient.create(dataSource);
+            context.registerBean(JdbcClient.class, () -> web);
+            context.register(AuditConfiguration.class);
+            context.refresh();
+            var decisions = new JdbcMatchDecisions(web, context.getBean(AuditTrail.class));
+            var transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+            var actor =
+                    new RequestContext(
+                            UUID.randomUUID(), "1.0", Optional.of(new Operator.Human(reviewer)));
+            var snapshot = decisions.prepareMergeSnapshot(candidateId, master).orElseThrow();
+            var merged =
+                    transaction.execute(
+                            status ->
+                                    decisions.decide(
+                                            actor,
+                                            candidateId,
+                                            new MatchDecisions.Request(
+                                                    MatchDecisions.Decision.accepted,
+                                                    1,
+                                                    2,
+                                                    "v1",
+                                                    master,
+                                                    List.of()),
+                                            UUID.randomUUID(),
+                                            "matching/merges/issue101-index.json",
+                                            snapshot.json()));
+            assertThat(merged.recordVersion()).isEqualTo(2L);
+            assertThat(
+                            web.sql(
+                                            "SELECT count(*) FROM achievement_source WHERE achievement_id=?")
+                                    .param(master)
+                                    .query(Integer.class)
+                                    .single())
+                    .isEqualTo(2);
+
+            var undone =
+                    transaction.execute(
+                            status ->
+                                    decisions.undoMerge(
+                                            actor,
+                                            merged.mergeId(),
+                                            2,
+                                            UUID.randomUUID(),
+                                            snapshot.json()));
+            assertThat(undone.recordVersion()).isEqualTo(3L);
+            assertThat(
+                            web.sql("SELECT record_version FROM achievement WHERE id=?")
+                                    .param(absorbed)
+                                    .query(Long.class)
+                                    .single())
+                    .isEqualTo(3L);
+            assertThat(
+                            web.sql(
+                                            "SELECT count(*) FROM achievement_source WHERE achievement_id=?")
+                                    .param(master)
+                                    .query(Integer.class)
+                                    .single())
+                    .isOne();
+            assertThat(
+                            web.sql(
+                                            "SELECT count(*) FROM achievement_source WHERE achievement_id=?")
+                                    .param(absorbed)
+                                    .query(Integer.class)
+                                    .single())
+                    .isEqualTo(2);
+            assertThat(
+                            web.sql(
+                                            "SELECT achievement_id FROM achievement_source WHERE record_id=?")
+                                    .param(extraRecord)
+                                    .query(UUID.class)
+                                    .single())
+                    .isEqualTo(absorbed);
+        }
+        drainSync();
+        assertThat(hits(ACHIEVEMENT, master).at("/0/_source/record_version").asLong())
+                .isEqualTo(3L);
+        assertThat(hits(ACHIEVEMENT, absorbed).size()).isZero();
+        replayObsolete(oldMaster);
+        replayObsolete(oldAbsorbed);
+        assertThat(hits(ACHIEVEMENT, master).at("/0/_source/record_version").asLong())
+                .isEqualTo(3L);
+        assertThat(hits(ACHIEVEMENT, absorbed).size()).isZero();
+        sync.verify();
+    }
+
+    private void drainSync() {
+        for (int i = 0; i < 10; i++) {
+            var result = sync.processNext();
+            if (result == IDLE) return;
+            assertThat(result).isIn(DONE, OBSOLETE);
+        }
+        fail("Index synchronization did not become idle");
+    }
+
     private UUID task(UUID work, int version) {
         return jdbc.sql(
                         """

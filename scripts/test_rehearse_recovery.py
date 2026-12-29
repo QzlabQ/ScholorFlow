@@ -22,6 +22,24 @@ class RecoveryRehearsalTests(unittest.TestCase):
         with self.assertRaisesRegex(rehearse_recovery.RehearsalError, "withdrawn_query_candidate"):
             rehearse_recovery.expect_observed(observed, public_count="1", withdrawn="0", enabled="f")
 
+    def test_wrong_document_with_same_hit_count_blocks_alias_switch(self):
+        calls = []
+
+        def request(node, method, path, body=None):
+            calls.append(path)
+            if path.endswith("/_count"):
+                return {"count": 1}
+            if path.endswith("/_search"):
+                return {"timed_out": False, "_shards": {"failed": 0},
+                        "hits": {"total": {"value": 1}, "hits": [{"_id": "withdrawn"}]}}
+            return {}
+
+        with patch.object(rehearse_recovery, "request", side_effect=request), \
+                patch.object(rehearse_recovery, "sql", return_value='{"achievement_id":"withdrawn"}'):
+            with self.assertRaisesRegex(rehearse_recovery.RehearsalError, "索引命中"):
+                rehearse_recovery.rebuild("node", "pg", "test", {"retained"}, initial=False)
+        self.assertNotIn("_aliases", calls)
+
     @unittest.skipUnless(os.getenv("SF_ISSUE113_REAL_DB") == "yes", "需显式启用一次性 Docker 数据库")
     def test_replay_wrong_action_with_unchanged_task_count(self):
         observe = rehearse_recovery.observed
@@ -45,7 +63,7 @@ class RecoveryRehearsalTests(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("SF_ISSUE113_REAL_DB") == "yes", "需显式启用一次性 Docker 数据库")
     def test_real_postgres_backup_restore(self):
-        report = rehearse_recovery.run()
+        report = rehearse_recovery.run(search=os.getenv("SF_ISSUE113_REAL_SEARCH") == "yes")
         self.assertTrue(all(item["passed"] for item in report["checks"]))
         self.assertEqual([step["public_count"] for step in report["steps"]], [2, 1, 2, 1])
         self.assertEqual(len(report["migrations"]), 9)

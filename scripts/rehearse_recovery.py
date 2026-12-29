@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 import secrets
@@ -96,6 +97,9 @@ def fixture(container: str, database: str) -> dict[str, str]:
           VALUES ('{ids['withdrawn']}','{ids['record']}'),('{ids['retained']}','{ids['record2']}');
         INSERT INTO portal_item(portal_id,achievement_id,visibility)
           VALUES ('{ids['portal']}','{ids['withdrawn']}','public');
+        INSERT INTO search_snapshot(entity_type,query_hash,page_size,index_version,candidate_ids,visible_ids)
+          SELECT 'achievement',repeat('d',64),10,'sf-achievement-v1',array_agg(id),array_agg(id)
+          FROM public_work;
         INSERT INTO claim_application(id,portal_id,applicant_id,state)
           VALUES ('{ids['claim']}','{ids['portal']}','{ids['account']}','draft');
         INSERT INTO claim_submission(application_id,applicant_id,material_version,request_key,statement,evidence_refs,consent,orcid)
@@ -125,6 +129,7 @@ def observed(container: str, database: str, ids: dict[str, str]) -> dict[str, st
             FROM scholar.update_record u JOIN scholar.index_task t ON t.update_id=u.id
             WHERE u.entity_type='achievement' AND u.entity_id='{work}'
               AND u.to_version=2 AND t.action='remove' AND t.state='pending'"""),
+        "snapshots": scalar(container, database, "SELECT count(*) FROM scholar.search_snapshot"),
         "index_tasks": scalar(container, database, "SELECT count(*) FROM scholar.index_task"),
         "proof_refs": scalar(container, database, "SELECT count(*) FROM scholar.claim_submission"),
         "source_refs": scalar(container, database, "SELECT count(*) FROM scholar.achievement_source"),
@@ -152,7 +157,71 @@ def require_decision_evidence(withdrawal_count: str, account_disabled: str) -> N
         raise RehearsalError("恢复点后的决定缺少可核实依据，保持公开服务暂停")
 
 
-def run() -> dict[str, object]:
+SEARCH_IMAGE = "docker.elastic.co/elasticsearch/elasticsearch:7.10.2"
+ALIAS = "sf-achievement"
+
+
+@contextmanager
+def search_node():
+    node = command(["docker", "run", "--rm", "-d", "--network", "none",
+                    "-e", "discovery.type=single-node", "-e", "xpack.security.enabled=false",
+                    "-e", "ES_JAVA_OPTS=-Xms512m -Xmx512m", SEARCH_IMAGE]).decode().strip()
+    try:
+        for _ in range(60):
+            try:
+                if request(node, "GET", "")["version"]["number"] == "7.10.2":
+                    break
+            except RehearsalError:
+                time.sleep(1)
+        else:
+            raise RehearsalError("Elasticsearch 未就绪")
+        yield node
+    finally:
+        command(["docker", "stop", node])
+
+
+def request(node: str, method: str, path: str, body: dict | None = None) -> dict:
+    args = ["docker", "exec", "-i", node, "curl", "-fsS", "--max-time", "10",
+            "-X", method, "http://127.0.0.1:9200/" + path]
+    if body is not None:
+        args.extend(["-H", "Content-Type: application/json", "--data-binary", "@-"])
+    return json.loads(command(args, input_data=json.dumps(body).encode() if body is not None else None))
+
+
+def check_hits(node: str, index: str, expected: set[str]) -> None:
+    if request(node, "GET", index + "/_count")["count"] != len(expected):
+        raise RehearsalError("索引文档总数与公开范围不符")
+    result = request(node, "POST", index + "/_search",
+                     {"query": {"match": {"title": "样本"}}, "track_total_hits": True})
+    hits = result["hits"]
+    if (result["timed_out"] or result["_shards"]["failed"] or hits["total"]["value"] != len(expected)
+            or {hit["_id"] for hit in hits["hits"]} != expected):
+        raise RehearsalError("索引命中与核实后的公开范围不符")
+
+
+def rebuild(node: str, container: str, database: str, expected: set[str], *, initial: bool) -> None:
+    index = ALIAS + ("-v1" if initial else "-v2")
+    mapping = ROOT / "docs/构件设计/数据库设计/css/achievement.json"
+    request(node, "PUT", index, json.loads(mapping.read_text(encoding="utf8")))
+    rows = sql(container, database, """
+        SELECT json_build_object('achievement_id',id,'title',title,'record_version',record_version)
+        FROM scholar.public_work;
+    """)
+    for row in rows.splitlines():
+        doc = json.loads(row)
+        request(node, "PUT", index + "/_doc/" + doc["achievement_id"], doc)
+    request(node, "POST", index + "/_refresh")
+    check_hits(node, index, expected)
+    actions = []
+    if not initial:
+        actions.append({"remove": {"index": ALIAS + "-v1", "alias": ALIAS}})
+    actions.append({"add": {"index": index, "alias": ALIAS}})
+    if not request(node, "POST", "_aliases", {"actions": actions})["acknowledged"]:
+        raise RehearsalError("读取别名切换未确认")
+    check_hits(node, ALIAS, expected)
+
+
+def run(*, search: bool = False) -> dict[str, object]:
     container = "scholarflow-issue113-" + secrets.token_hex(6)
     head = command(["git", "rev-parse", "HEAD"]).decode("ascii").strip()
     report: dict[str, object] = {"source_sha": head, "container_image": IMAGE, "checks": []}
@@ -172,11 +241,17 @@ def run() -> dict[str, object]:
             raise RehearsalError("隔离数据库身份不符")
         sql(container, "postgres", "CREATE DATABASE issue113_test")
         report["migrations"] = migrate(container, "issue113_test")
-        with tempfile.TemporaryDirectory(prefix="sf-issue113-") as temp:
+        with (
+            tempfile.TemporaryDirectory(prefix="sf-issue113-") as temp,
+            search_node() if search else nullcontext() as node,
+        ):
             backup = Path(temp) / "point.dump"
             ids = fixture(container, "issue113_test")
             before = observed(container, "issue113_test", ids)
             expect_observed(before, public_count="2", withdrawn="1", enabled="t")
+            original = {ids["withdrawn"], ids["retained"]}
+            if node:
+                rebuild(node, container, "issue113_test", original, initial=True)
             backup.write_bytes(command(["docker", "exec", "-u", "postgres", container,
                                         "pg_dump", "-Fc", "-U", "postgres", "issue113_test"]))
             backup_sha = hashlib.sha256(backup.read_bytes()).hexdigest()
@@ -218,6 +293,13 @@ def run() -> dict[str, object]:
                     or final["source_refs"] != restored["source_refs"]
                     or final["index_tasks"] != after["index_tasks"]):
                 raise RehearsalError("恢复后的证明、来源引用或索引待办与决定不一致")
+            if restored["snapshots"] != "1" or final["snapshots"] != "0":
+                raise RehearsalError("旧检索快照未恢复或未清除")
+            if node:
+                check_hits(node, ALIAS, original)
+                rebuild(node, container, "issue113_restored", {ids["retained"]}, initial=False)
+                report["search_image"] = SEARCH_IMAGE
+                report["checks"].append({"name": "rebuilt-alias-public-only", "passed": True})
             report["backup_sha256"] = backup_sha
             report["steps"] = [
                 {"name": "before-backup", "public_count": int(before["public_count"])},
@@ -227,6 +309,7 @@ def run() -> dict[str, object]:
                  "account_disabled": True, "sessions_revoked": True, "cache_version": int(final["cache_version"])},
             ]
         report["checks"].append({"name": "backup-restored-with-decisions", "passed": True})
+        report["passed"] = True
         return report
     finally:
         subprocess.run(["docker", "stop", container], capture_output=True, check=False)
@@ -235,15 +318,18 @@ def run() -> dict[str, object]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--search", action="store_true", help="在独立节点重建成果索引并切换别名")
     args = parser.parse_args()
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text('{"passed": false}\n', encoding="utf8")
     try:
-        report = run()
+        report = run(search=args.search)
     except RehearsalError as error:
         print(str(error), file=sys.stderr)
         return 1
     rendered = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
     if args.output:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(rendered, encoding="utf-8")
     print(rendered, end="")
     return 0

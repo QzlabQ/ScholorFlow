@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.ByteArrayInputStream;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.AccessDeniedException;
@@ -11,12 +12,16 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.util.ArrayList;
 import java.util.Set;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.scholarflow.common.api.ObjectReference;
@@ -44,26 +49,60 @@ class LocalObjectStorageTest {
     }
 
     @Test
-    @EnabledOnOs({OS.MAC, OS.LINUX})
     void inaccessibleDirectoryDoesNotMakeAnExistingObjectDisappear() throws IOException {
         var storage = new LocalObjectStorage(root, Area.SOURCE);
         var ref = storage.put("entry", new ByteArrayInputStream(new byte[] {42}), "text/csv");
         Path directory = root.resolve("source");
-        var permissions = Files.getPosixFilePermissions(directory);
-        try {
-            Files.setPosixFilePermissions(directory, Set.of());
-            Assumptions.assumeFalse(
-                    Files.isExecutable(directory),
-                    "Privileged user bypasses directory permissions");
-            assertThatThrownBy(() -> storage.exists(ref)).isInstanceOf(AccessDeniedException.class);
-            assertThatThrownBy(() -> storage.delete(ref)).isInstanceOf(AccessDeniedException.class);
-        } finally {
-            Files.setPosixFilePermissions(directory, permissions);
+        if (OS.WINDOWS.isCurrentOs()) {
+            // Windows 可以从父目录读取文件属性，测试时需同时限制目录和对象。
+            Path object;
+            try (var files = Files.list(directory)) {
+                object = files.findFirst().orElseThrow();
+            }
+            try (var fileAcl = denyWindowsAccess(object);
+                    var directoryAcl = denyWindowsAccess(directory)) {
+                assertAccessDenied(storage, ref);
+            }
+        } else {
+            var permissions = Files.getPosixFilePermissions(directory);
+            try {
+                Files.setPosixFilePermissions(directory, Set.of());
+                Assumptions.assumeFalse(
+                        Files.isExecutable(directory),
+                        "Privileged user bypasses directory permissions");
+                assertAccessDenied(storage, ref);
+            } finally {
+                Files.setPosixFilePermissions(directory, permissions);
+            }
         }
         assertThat(storage.exists(ref)).isTrue();
         try (var in = storage.open(ref)) {
             assertThat(in.readAllBytes()).containsExactly(42);
         }
+    }
+
+    private static void assertAccessDenied(LocalObjectStorage storage, ObjectReference ref) {
+        assertThatThrownBy(() -> storage.exists(ref)).isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> storage.delete(ref)).isInstanceOf(AccessDeniedException.class);
+    }
+
+    private static Closeable denyWindowsAccess(Path path) throws IOException {
+        var view = Files.getFileAttributeView(path, AclFileAttributeView.class);
+        var original = view.getAcl();
+        var restricted = new ArrayList<>(original);
+        var users = path.getFileSystem().getUserPrincipalLookupService();
+        restricted.add(
+                0,
+                AclEntry.newBuilder()
+                        .setType(AclEntryType.DENY)
+                        .setPrincipal(users.lookupPrincipalByName(System.getProperty("user.name")))
+                        .setPermissions(
+                                AclEntryPermission.READ_ATTRIBUTES,
+                                AclEntryPermission.READ_DATA,
+                                AclEntryPermission.DELETE)
+                        .build());
+        view.setAcl(restricted);
+        return () -> view.setAcl(original);
     }
 
     @Test

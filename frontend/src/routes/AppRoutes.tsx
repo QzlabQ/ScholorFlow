@@ -17,6 +17,9 @@ const AchievementReviews = lazy(() => import('@/features/admin/AchievementReview
 const ClaimReviewRoute = lazy(() => import('./ClaimReviewRoute'))
 const MessagesRoute = lazy(() => import('./MessagesRoute'))
 const ClaimsRoute = lazy(() => import('./ClaimsRoute'))
+const AccountsPage = lazy(() =>
+  import('@/features/admin').then(({ AccountsPage }) => ({ default: AccountsPage })),
+)
 const StatisticsPage = lazy(() => import('@/features/statistics/StatisticsPage'))
 const ScholarPortalPage = lazy(() =>
   import('@/features/scholar/ScholarPortalPage').then((module) => ({
@@ -140,6 +143,14 @@ function Workspace({ page }: { page?: WorkspacePage }) {
       <Suspense fallback={<LoadingState label="正在加载认领审核" />}>
         <ClaimReviewRoute />
       </Suspense>
+    )
+  if (page.to === '/admin/accounts')
+    return (
+      <AdminLayout title={page.title}>
+        <Suspense fallback={<LoadingState label="正在加载账号管理" />}>
+          <AccountsPage api={api} operatorId={account.account_id} verify={verify} recheck={retry} />
+        </Suspense>
+      </AdminLayout>
     )
   return <WorkspacePreview key={page.to} page={page} />
 }

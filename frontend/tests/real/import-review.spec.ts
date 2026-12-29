@@ -109,10 +109,20 @@ test.beforeAll(async () => {
   expect(health.ok).toBeTruthy()
 })
 
+function importMarker(uuid: string) {
+  // 连续七位数字会触发联系方式保护，两个四位片段之间用字母隔开。
+  return `${uuid.slice(0, 4)}x${uuid.slice(4, 8)}`
+}
+
+test('来源标识用字母隔开七位或八位连续数字', () => {
+  expect(importMarker('c6145770')).toBe('c614x5770')
+  expect(importMarker('12345678')).toBe('1234x5678')
+})
+
 test('E2E-07：浏览器导入、人工合并、审核公开并检索', async ({ browser }) => {
   const staff = await administrator(browser)
   const page = await staff.newPage()
-  const marker = randomUUID().slice(0, 8)
+  const marker = importMarker(randomUUID())
   const title = `联调论文${marker.slice(0, 4)}甲`
   const names = [`联调目录甲${marker}`, `联调目录乙${marker}`]
   const taskIds: string[] = []

@@ -70,6 +70,20 @@ class DemoPlanTests(unittest.TestCase):
             shutil.copyfile(ROOT / rel, dest)
         return target / "tests/fixtures/demo", target
 
+    def test_source_registry_allows_crlf_but_rejects_changed_content(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            demo_dir, root = self._copy_demo_workspace(Path(tmp))
+            registry = root / "docs/开发约定/来源登记.json"
+            data = registry.read_bytes().replace(b"\r\n", b"\n")
+            for newline in (b"\n", b"\r\n"):
+                with self.subTest(newline=newline):
+                    registry.write_bytes(data.replace(b"\n", newline))
+                    demo_plan.validate_demo_plan(demo_dir, root)
+
+            registry.write_bytes(data.replace(b"OpenAlex", b"Changed", 1))
+            with self.assertRaisesRegex(ValueError, "校验摘要不匹配.*来源登记"):
+                demo_plan.validate_demo_plan(demo_dir, root)
+
     def test_rejects_missing_or_inconsistent_directory_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
             demo_dir, root = self._copy_demo_workspace(Path(tmp))

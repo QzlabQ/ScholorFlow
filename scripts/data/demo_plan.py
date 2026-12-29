@@ -24,7 +24,8 @@ DEFAULT_DBLP_CSV = ROOT / "tests/fixtures/imports/approved/D02-dblp.csv"
 DEFAULT_DBLP_MANIFEST = ROOT / "tests/fixtures/imports/approved/manifest.json"
 DEFAULT_SIMULATED_MANIFEST = ROOT / "tests/fixtures/imports/simulated/manifest.json"
 DEFAULT_PERFORMANCE_MANIFEST = ROOT / "tests/fixtures/performance/manifest.json"
-DEFAULT_SOURCE_DRAFTS = ROOT / "docs/开发约定/来源登记.json"
+SOURCE_DRAFTS_REL = "docs/开发约定/来源登记.json"
+DEFAULT_SOURCE_DRAFTS = ROOT / SOURCE_DRAFTS_REL
 
 OPENALEX_ENDPOINT = "https://api.openalex.org/works"
 CROSSREF_ENDPOINT = "https://api.crossref.org/works"
@@ -71,7 +72,11 @@ def canonical_digest(payload: object) -> str:
 
 
 def file_sha256(path: Path) -> str:
-    return sha256(path.read_bytes()).hexdigest()
+    data = path.read_bytes()
+    # 已检出的 Windows 工作目录可能还保留旧换行。登记表按 Git 中的 LF 计算，其余样本逐字节校验。
+    if path.match(SOURCE_DRAFTS_REL):
+        data = data.replace(b"\r\n", b"\n")
+    return sha256(data).hexdigest()
 
 
 def normalize_doi(value: object) -> str | None:
@@ -569,7 +574,7 @@ def build_demo_manifest(
     verified_at: str,
 ) -> dict[str, Any]:
     """生成可在云端重建的 QA-05 演示清单。"""
-    drafts = json.loads((root / "docs/开发约定/来源登记.json").read_text(encoding="utf-8"))
+    drafts = json.loads((root / SOURCE_DRAFTS_REL).read_text(encoding="utf-8"))
     verified, pending = build_source_status_matrix(drafts)
     dblp_manifest = json.loads((root / "tests/fixtures/imports/approved/manifest.json").read_text(encoding="utf-8"))
     sim_manifest = json.loads((root / "tests/fixtures/imports/simulated/manifest.json").read_text(encoding="utf-8"))
@@ -591,7 +596,7 @@ def build_demo_manifest(
         "tests/fixtures/imports/approved/manifest.json": file_sha256(root / "tests/fixtures/imports/approved/manifest.json"),
         "tests/fixtures/imports/simulated/manifest.json": file_sha256(root / "tests/fixtures/imports/simulated/manifest.json"),
         "tests/fixtures/performance/manifest.json": file_sha256(root / "tests/fixtures/performance/manifest.json"),
-        "docs/开发约定/来源登记.json": file_sha256(root / "docs/开发约定/来源登记.json"),
+        SOURCE_DRAFTS_REL: file_sha256(root / SOURCE_DRAFTS_REL),
     }
 
     return {
@@ -750,7 +755,7 @@ def validate_demo_plan(demo_dir: Path, root: Path) -> dict[str, Any]:
     if reread.get("reread_requested") != TARGET_TRIAL_COUNT or reread.get("exact_projected_digest_matches") != TARGET_TRIAL_COUNT:
         raise ValueError("二次重读核对未全部匹配")
 
-    drafts = json.loads((root / "docs/开发约定/来源登记.json").read_text(encoding="utf-8"))
+    drafts = json.loads((root / SOURCE_DRAFTS_REL).read_text(encoding="utf-8"))
     for code, draft in drafts.items():
         if draft.get("enabled") is not False or draft.get("min_interval_ms", 0) < 1000:
             raise ValueError(f"来源登记草稿状态或间隔不合规 {code}")
@@ -782,7 +787,7 @@ def validate_demo_plan(demo_dir: Path, root: Path) -> dict[str, Any]:
         "tests/fixtures/imports/approved/manifest.json",
         "tests/fixtures/imports/simulated/manifest.json",
         "tests/fixtures/performance/manifest.json",
-        "docs/开发约定/来源登记.json",
+        SOURCE_DRAFTS_REL,
     }
     if not required_artifacts <= set(artifacts):
         raise ValueError("清单缺少必需的文件校验摘要")

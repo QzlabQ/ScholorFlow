@@ -1,6 +1,6 @@
 {
   "artifacts": {
-    "docs/开发约定/来源登记.json": "a92bf712fdabc72e498ecba2fe5d538d6ac9917e49d786ca3b605337bf99dc93",
+    "docs/开发约定/来源登记.json": "b2bfd12441d8b3adf9e4424658fbf6b1e71c0556281d0ce55ca5eb52bf0c46d0",
     "tests/fixtures/demo/openalex-trial-100.json": "2e8a9309d57a7c55214b8aa76ed8a516904b9da36de13584720023f0fef1ac2b",
     "tests/fixtures/imports/approved/D02-dblp.csv": "2c9be542d057fc42cf543ef1198888cad54a09fcc2e06ccf5658115ba36f053e",
     "tests/fixtures/imports/approved/manifest.json": "308240024e06390be864368c0d077360ac142df43d567302e3c0165eb35502a5",

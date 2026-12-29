@@ -40,6 +40,23 @@ class OperationsTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("500", report)
 
+    def test_undeclared_redirect_is_reported_despite_valid_examples(self):
+        events = self.success + self.denied + self.denied.replace("403", "302")
+        report, ok = summary(self.paths, observations([suite(events)]))
+        self.assertFalse(ok)
+        self.assertIn("0/1", report)
+        self.assertIn("302", report)
+
+    def test_declared_redirect_is_neither_positive_nor_negative(self):
+        op = operation("readUser")
+        op["responses"]["302"] = {}
+        paths = {"/users/{user_id}": {"get": op}}
+        redirect = self.denied.replace("403", "302")
+        for events in (self.success, self.denied):
+            with self.subTest(events=events):
+                self.assertFalse(summary(paths, observations([suite(events + redirect)]))[1])
+        self.assertTrue(summary(paths, observations([suite(self.success + self.denied + redirect)]))[1])
+
     def test_new_definition_with_no_requests_fails(self):
         paths = {**self.paths, "/users": {"post": operation("createUser")}}
         report, ok = summary(paths, observations([suite(self.success + self.denied)]))

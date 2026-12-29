@@ -13,7 +13,7 @@ from check_backend_coverage import BACKEND, check_tests
 SPEC = BACKEND.parent / "docs/构件设计/接口设计/openapi.yaml"
 WEB = BACKEND / "scholar-web"
 REPORT = BACKEND / "target/operations.md"
-EVENT = re.compile(r"^SF_OPERATION ([A-Z]+) /api/v1(/\S+) ([245]\d\d)$", re.MULTILINE)
+EVENT = re.compile(r"^SF_OPERATION ([A-Z]+) /api/v1(/\S+) ([1-5]\d\d)$", re.MULTILINE)
 
 
 def route(method, path):
@@ -50,7 +50,12 @@ def summary(paths, results):
             for status, names in sorted(cases.items()):
                 if status not in op["responses"]:
                     continue
-                column = good if status.startswith("2") else bad
+                if status.startswith("2"):
+                    column = good
+                elif status.startswith(("4", "5")):
+                    column = bad
+                else:
+                    continue
                 column.extend(f"{status} `{name}`" for name in sorted(names))
             unexpected = sorted(set(cases) - set(op["responses"]))
             covered += int(bool(good and bad and not unexpected))

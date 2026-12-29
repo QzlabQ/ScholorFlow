@@ -24,7 +24,7 @@ final class OperationEvidence {
         var request = result.getRequest();
         var pattern = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
         if (pattern == null
-                && result.getResponse().getStatus() >= 400
+                && result.getResponse().getStatus() / 100 != 2
                 && FILTER_ROUTES.contains(request.getRequestURI())) {
             pattern = request.getRequestURI();
         }

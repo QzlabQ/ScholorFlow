@@ -352,6 +352,78 @@ test('E2E-07：浏览器导入、人工合并、审核公开并检索', async ({
     expect(sql(`SELECT record_version FROM scholar.achievement WHERE id='${achievementId}';`)).toBe(
       version,
     )
+    const settings = 'http://127.0.0.1:29201/sf-achievement/_settings'
+    const block = await fetch(settings, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ 'index.blocks.write': true }),
+    })
+    expect(block.ok).toBeTruthy()
+    try {
+      await page.goto('/admin/review')
+      await page.getByLabel('题名或成果编号').fill(achievementId)
+      await page.getByRole('button', { name: '应用筛选' }).click()
+      await page.getByRole('button', { name: `核对${title}` }).click()
+      await page.getByLabel('审核理由').fill('索引故障时撤回公开，核对数据库立即停止展示。')
+      await page.getByRole('button', { name: '撤回公开', exact: true }).click()
+      await page.getByRole('button', { name: '确认撤回公开' }).click()
+      await expect(page.getByRole('status').filter({ hasText: '当前为私有' })).toBeVisible()
+      await expect
+        .poll(() =>
+          sql(
+            `SELECT count(*) FROM scholar.index_task i JOIN scholar.update_record u ON u.id=i.update_id WHERE u.entity_id='${achievementId}' AND i.state='failed';`,
+          ),
+        )
+        .toBe('1')
+      await page.goto(`/?q=${encodeURIComponent(title)}`)
+      await expect(page.getByRole('heading', { name: /共找到 0 项成果/ })).toBeVisible()
+    } finally {
+      const unblock = await fetch(settings, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 'index.blocks.write': false }),
+      })
+      expect(unblock.ok).toBeTruthy()
+    }
+    const failedUpdateId = sql(
+      `SELECT i.update_id FROM scholar.index_task i JOIN scholar.update_record u ON u.id=i.update_id WHERE u.entity_id='${achievementId}' AND i.state='failed' LIMIT 1;`,
+    )
+    expect(failedUpdateId).toMatch(/^[0-9a-f-]{36}$/)
+    sql(
+      `UPDATE scholar.index_task SET ready_at=now() WHERE update_id IN (SELECT id FROM scholar.update_record WHERE entity_id='${achievementId}') AND state='failed';`,
+    )
+    await expect
+      .poll(() => sql(`SELECT state FROM scholar.index_task WHERE update_id='${failedUpdateId}';`))
+      .toBe('done')
+    expect(
+      sql(
+        `SELECT count(*) FROM scholar.achievement WHERE id='${achievementId}' AND visibility='private';`,
+      ),
+    ).toBe('1')
+    const mergeId = sql(`SELECT id FROM scholar.merge_event WHERE candidate_id='${candidateId}';`)
+    const undo = await write(staff, `/merges/${mergeId}/reversals`, {
+      expected_version: Number(
+        sql(`SELECT record_version FROM scholar.achievement WHERE id='${achievementId}';`),
+      ),
+      reason: '已有审核和公开状态修订，不能直接恢复合并前快照。',
+    })
+    expect(undo.status()).toBe(409)
+    expect(
+      sql(`SELECT rollback_log_id IS NULL FROM scholar.merge_event WHERE id='${mergeId}';`),
+    ).toBe('t')
+    const oldUpdateId = sql(
+      `SELECT i.update_id FROM scholar.index_task i JOIN scholar.update_record u ON u.id=i.update_id WHERE u.entity_id='${achievementId}' AND i.action='upsert' AND i.state='done' LIMIT 1;`,
+    )
+    expect(oldUpdateId).toMatch(/^[0-9a-f-]{36}$/)
+    sql(
+      `UPDATE scholar.index_task SET state='pending',ready_at=now() WHERE update_id='${oldUpdateId}';`,
+    )
+    await expect
+      .poll(() => sql(`SELECT state FROM scholar.index_task WHERE update_id='${oldUpdateId}';`))
+      .toBe('obsolete')
+    expect(sql(`SELECT visibility FROM scholar.achievement WHERE id='${achievementId}';`)).toBe(
+      'private',
+    )
   } finally {
     await staff.close()
   }

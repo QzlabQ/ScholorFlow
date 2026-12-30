@@ -96,6 +96,7 @@ COL-08 的实现和测试分别位于 `backend/scholar-collection/src/main/java/
 | 接口正反例、模块覆盖率以及各浏览器的回归结果 | #105、#106 | [接口检查](../../scripts/check_operations.py)、[覆盖率检查](../../scripts/check_backend_coverage.py)、[定期回归](issue106检查点.md) |
 | 万条成果的检索和统计、采集中断后的恢复、演示资料准备 | #107 至 #109 | [性能预演](issue107检查点.md)、[采集模块](MOD-05.md)、[演示数据计划](../../scripts/data/demo_plan.py) |
 | 同一提交的镜像如何打包、验证、发布及恢复 | #110 至 #114 | [镜像构建](../../scripts/build-images.sh)、[打包检查](../../scripts/build_release.py)、[发布脚本](../../scripts/release.py)、[恢复演练](issue113检查点.md) |
+| 网站主机登录、数据库内网连接与现场转发 | #116 | [网站主机核查记录](issue116检查点.md) |
 
 ## 验证与评审
 
